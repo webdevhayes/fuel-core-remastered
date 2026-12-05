@@ -138,6 +138,15 @@ abstract class Request_Driver
 	 */
 	public function set_method($method)
 	{
+		if ( ! is_string($method))
+		{
+			throw new \TypeError('Request_Driver::set_method() expects a string HTTP method.');
+		}
+		if ($method === '' or ! preg_match("/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/D", $method))
+		{
+			throw new \InvalidArgumentException('The HTTP method must be a nonempty token.');
+		}
+
 		$this->method = strtoupper($method);
 		return $this;
 	}

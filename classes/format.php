@@ -398,13 +398,23 @@ class Format
 	 */
 	protected function _from_xml($string, $recursive = false)
 	{
+		// A missing value has historically represented an empty conversion.
+		if ($string === null)
+		{
+			return array();
+		}
+		if ( ! $recursive and ! is_string($string) and ! $string instanceof \SimpleXMLElement)
+		{
+			throw new \TypeError('XML conversion expects a string, SimpleXMLElement or null.');
+		}
+
 		// If it forged with 'xml:ns'
 		if ( ! $this->ignore_namespaces)
 		{
 			static $escape_keys = array();
 			$recursive or $escape_keys = array('_xmlns' => 'xmlns');
 
-			if ( ! $recursive and strpos($string, 'xmlns') !== false and preg_match_all('/(\<.+?\>)/s', $string, $matches))
+			if ( ! $recursive and is_string($string) and strpos($string, 'xmlns') !== false and preg_match_all('/(\<.+?\>)/s', $string, $matches))
 			{
 				foreach ($matches[1] as $tag)
 				{

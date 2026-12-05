@@ -335,7 +335,7 @@ return array(
 
 		'csrf_autoload' => false,
 
-		'csrf_autoload_methods' => array('post', 'put', 'delete'),
+		'csrf_autoload_methods' => array('post', 'put', 'patch', 'delete'),
 
 		/**
 		 * ---------------------------------------------------------------------

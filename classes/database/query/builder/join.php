@@ -164,8 +164,9 @@ class Database_Query_Builder_Join extends \Database_Query_Builder
 		}
 		elseif ($this->_table instanceof \Database_Expression)
 		{
-			// Compile the expression and add its value
-			$sql .= ' ('.trim($this->_table->value(), ' ()').')';
+			// Preserve the expression: trimming parentheses can remove part of an
+			// index hint, nested query or function call, rather than an outer pair.
+			$sql .= ' ('.$this->_table->value().')';
 		}
 		else
 		{

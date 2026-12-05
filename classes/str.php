@@ -32,6 +32,12 @@ class Str
 	 */
 	public static function truncate($string, $limit, $continuation = '...', $is_html = false)
 	{
+		$string === null and $string = '';
+		if ( ! is_string($string))
+		{
+			throw new \TypeError('Str::truncate() expects a string or null value.');
+		}
+
 		static $self_closing_tags = array(
 			'area', 'base', 'br', 'col', 'command', 'embed'
 			, 'hr', 'img', 'input', 'keygen', 'link', 'meta'
@@ -43,15 +49,18 @@ class Str
 		if ($is_html)
 		{
 			// Handle special characters.
-			preg_match_all('/&[a-z]+;/i', strip_tags($string), $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
-			// fix preg_match_all broken multibyte support
-			if (MBSTRING and strlen($string !== mb_strlen($string)))
+			$text = strip_tags($string);
+			preg_match_all('/&[a-z]+;/i', $text, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
+			// PCRE offsets are bytes; truncation counts encoded characters.
+			if (MBSTRING and strlen($text) !== static::length($text))
 			{
-				$correction = 0;
+				$byte_offset = 0;
+				$character_offset = 0;
 				foreach ($matches as $index => $match)
 				{
-					$matches[$index][0][1] -= $correction;
-					$correction += (strlen($match[0][0]) - mb_strlen($match[0][0]));
+					$character_offset += static::length(substr($text, $byte_offset, $match[0][1] - $byte_offset));
+					$byte_offset = $match[0][1];
+					$matches[$index][0][1] = $character_offset;
 				}
 			}
 			foreach ($matches as $match)
@@ -65,15 +74,18 @@ class Str
 
 			// Handle all the html tags.
 			preg_match_all('/<[^>]+>([^<]*)/', $string, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
-			// fix preg_match_all broken multibyte support
-			if (MBSTRING and strlen($string !== mb_strlen($string)))
+			if (MBSTRING and strlen($string) !== static::length($string))
 			{
-				$correction = 0;
+				$byte_offset = 0;
+				$character_offset = 0;
 				foreach ($matches as $index => $match)
 				{
-					$matches[$index][0][1] -= $correction;
-					$matches[$index][1][1] -= $correction;
-					$correction += (strlen($match[0][0]) - mb_strlen($match[0][0]));
+					foreach ($match as $capture => $part)
+					{
+						$character_offset += static::length(substr($string, $byte_offset, $part[1] - $byte_offset));
+						$byte_offset = $part[1];
+						$matches[$index][$capture][1] = $character_offset;
+					}
 				}
 			}
 
@@ -327,6 +339,12 @@ class Str
 	 */
 	public static function is_html($string)
 	{
+		$string === null and $string = '';
+		if ( ! is_string($string))
+		{
+			throw new \TypeError('Str::is_html() expects a string or null value.');
+		}
+
 		return strlen(strip_tags($string)) < strlen($string);
 	}
 

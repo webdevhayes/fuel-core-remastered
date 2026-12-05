@@ -171,9 +171,28 @@ class Validation
 	 */
 	public function add_field($name, $label, $rules)
 	{
-		$field = $this->add($name, $label);
+		if ($rules === null or $rules === '')
+		{
+			$rules = array();
+		}
+		elseif (is_string($rules))
+		{
+			$rules = explode('|', $rules);
+		}
+		elseif ( ! is_array($rules))
+		{
+			throw new \TypeError('Validation::add_field() expects string, array or null rules.');
+		}
 
-		is_array($rules) or $rules = explode('|', $rules);
+		foreach ($rules as $rule)
+		{
+			if ( ! is_string($rule))
+			{
+				throw new \TypeError('Validation::add_field() expects each rule to be a string.');
+			}
+		}
+
+		$field = $this->add($name, $label);
 
 		foreach ($rules as $rule)
 		{

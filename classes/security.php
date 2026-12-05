@@ -51,11 +51,15 @@ class Security
 	{
 		static::$csrf_token_key = \Config::get('security.csrf_token_key', 'fuel_csrf_token');
 		static::$csrf_old_token = \Input::cookie(static::$csrf_token_key, false);
+		if ( ! is_string(static::$csrf_old_token) or static::$csrf_old_token === '')
+		{
+			static::$csrf_old_token = false;
+		}
 
 		// if csrf automatic checking is enabled, and it fails validation, bail out!
 		if (\Config::get('security.csrf_autoload', false))
 		{
-			$check_token_methods = \Config::get('security.csrf_autoload_methods', array('post', 'put', 'delete'));
+			$check_token_methods = \Config::get('security.csrf_autoload_methods', array('post', 'put', 'patch', 'delete'));
 			if (in_array(strtolower(\Input::method()), $check_token_methods) and ! static::check_token())
 			{
 				if (\Config::get('security.csrf_bad_request_on_fail', false))
@@ -197,7 +201,7 @@ class Security
 	{
 		if ( ! is_array($value))
 		{
-			$value = preg_replace('/\x00|<[^>]*>?/', '', strip_tags($value));
+			$value = preg_replace('/\x00|<[^>]*>?/', '', strip_tags($value ?? ''));
 			$value = str_replace(["'", '"'], ['&#39;', '&#34;'], $value);
 		}
 		else
@@ -286,20 +290,32 @@ class Security
 	/**
 	 * Check CSRF Token
 	 *
-	 * @param   string  $value  CSRF token to be checked, checks post when empty
+	 * @param   string|null  $value  CSRF token, or null to read request input
 	 * @return  bool
 	 */
 	public static function check_token($value = null)
 	{
-		$value = $value ?: \Input::param(static::$csrf_token_key, \Input::json(static::$csrf_token_key, 'fail'));
+		if ($value === null)
+		{
+			$value = \Input::param(static::$csrf_token_key, \Input::json(static::$csrf_token_key, null));
+		}
 
-		// always reset token once it's been checked and still the same, and we've configured we want to rotate
-		if (static::fetch_token() == static::$csrf_old_token and ! empty($value) and \Config::get('security.csrf_rotate', true))
+		// Missing cookies and array-shaped input must never compare as valid tokens.
+		if ( ! is_string($value) or $value === '' or ! is_string(static::$csrf_old_token) or static::$csrf_old_token === '')
+		{
+			return false;
+		}
+
+		$valid = hash_equals(static::$csrf_old_token, $value);
+
+		// Rotate only after success, and at most once within this request.
+		if ($valid and \Config::get('security.csrf_rotate', true) and
+			(static::$csrf_token === false or static::$csrf_token === static::$csrf_old_token))
 		{
 			static::set_token(true);
 		}
 
-		return $value === static::$csrf_old_token;
+		return $valid;
 	}
 
 	/**
@@ -314,7 +330,7 @@ class Security
 			return static::$csrf_token;
 		}
 
-		static::set_token(true);
+		static::set_token(\Config::get('security.csrf_rotate', true) or ! is_string(static::$csrf_old_token) or static::$csrf_old_token === '');
 
 		return static::$csrf_token;
 	}
@@ -326,34 +342,9 @@ class Security
 	 */
 	public static function generate_token()
 	{
-		// generate a random token base
-		if (function_exists('random_bytes'))
-		{
-			$token_base = \Config::get('security.token_salt', '') .random_bytes(64);
-		}
-		elseif (function_exists('openssl_random_pseudo_bytes'))
-		{
-			$token_base = \Config::get('security.token_salt', '') . openssl_random_pseudo_bytes(64);
-		}
-		else
-		{
-			$token_base = time() . uniqid() . \Config::get('security.token_salt', '') . mt_rand(0, mt_getrandmax());
-		}
-
-		// return the hashed token
-		if (function_exists('hash_algos'))
-		{
-			foreach (array('sha512', 'sha384', 'sha256', 'sha224', 'sha1', 'md5') as $hash)
-			{
-				if (in_array($hash, hash_algos()))
-				{
-					return hash($hash, $token_base);
-				}
-			}
-		}
-
-		// if all else fails
-		return md5($token_base);
+		// Supported PHP versions provide a CSPRNG. Fail if it fails rather than
+		// falling back to time, uniqid or mt_rand. Preserve the legacy wire format.
+		return hash('sha512', \Config::get('security.token_salt', '').random_bytes(64));
 	}
 
 	/**
@@ -364,7 +355,7 @@ class Security
 	public static function set_token($rotate = true)
 	{
 		// re-use old token when found (= not expired) and expiration is used (otherwise always reset)
-		if ($rotate === false and static::$csrf_old_token !== false)
+		if ($rotate === false and is_string(static::$csrf_old_token) and static::$csrf_old_token !== '')
 		{
 			static::$csrf_token = static::$csrf_old_token;
 		}
@@ -388,73 +379,47 @@ class Security
 	 */
 	public static function js_fetch_token()
 	{
-		$output  = '<script type="text/javascript">
-	function fuel_csrf_token()
-	{
-		if (document.cookie.length > 0)
-		{
-			var c_name = "'.static::$csrf_token_key.'";
-			c_start = document.cookie.indexOf(c_name + "=");
-			if (c_start != -1)
-			{
-				c_start = c_start + c_name.length + 1;
-				c_end = document.cookie.indexOf(";" , c_start);
-				if (c_end == -1)
-				{
-					c_end=document.cookie.length;
-				}
-				return unescape(document.cookie.substring(c_start, c_end));
-			}
-		}
-		return "";
-	}'.PHP_EOL;
-		$output .= '</script>'.PHP_EOL;
-
-		return $output;
+		return '<script type="text/javascript">'.PHP_EOL.
+			'function fuel_csrf_token() {'.static::js_token_reader().'}'.PHP_EOL.
+			'</script>'.PHP_EOL;
 	}
 
 	/**
-	 * JS set token
-	 *
-	 * Produces JavaScript fuel_set_csrf_token() function that will update the current
-	 * CSRF token in the form when called, based on the value of the csrf cookie
-	 *
-	 * @return string
+	 * Produce an independently usable form-token updater. Authentication cookies
+	 * may remain HttpOnly; this legacy helper reads only the configured CSRF cookie.
 	 */
 	public static function js_set_token()
 	{
-		$output  = '<script type="text/javascript">
-	function fuel_set_csrf_token(form)
-	{
-		if (document.cookie.length > 0 && typeof form != undefined)
-		{
-			var c_name = "'.static::$csrf_token_key.'";
-			c_start = document.cookie.indexOf(c_name + "=");
-			if (c_start != -1)
-			{
-				c_start = c_start + c_name.length + 1;
-				c_end = document.cookie.indexOf(";" , c_start);
-				if (c_end == -1)
-				{
-					c_end=document.cookie.length;
-				}
-				value=unescape(document.cookie.substring(c_start, c_end));
-				if (value != "")
-				{
-					for(i=0; i<form.elements.length; i++)
-					{
-						if (form.elements[i].name == c_name)
-						{
-							form.elements[i].value = value;
-							break;
-						}
-					}
-				}
+		$name = json_encode(static::$csrf_token_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
+		return '<script type="text/javascript">'.PHP_EOL.
+			'function fuel_set_csrf_token(form) {
+		if (!form || !form.elements) { return; }
+		var value = (function () {'.static::js_token_reader().'})();
+		if (value === "") { return; }
+		for (var i = 0; i < form.elements.length; i++) {
+			if (form.elements[i].name === '.$name.') {
+				form.elements[i].value = value;
+				break;
 			}
 		}
-	}'.PHP_EOL;
-		$output .= '</script>'.PHP_EOL;
+	}'.PHP_EOL.'</script>'.PHP_EOL;
+	}
 
-		return $output;
+	/** Build a function body without creating temporary JavaScript globals. */
+	protected static function js_token_reader()
+	{
+		$name = json_encode(static::$csrf_token_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
+		return '
+		var prefix = '.$name.' + "=";
+		var cookies = document.cookie.split(";");
+		for (var i = 0; i < cookies.length; i++) {
+			var cookie = cookies[i].replace(/^\\s+/, "");
+			if (cookie.indexOf(prefix) === 0) {
+				try { return decodeURIComponent(cookie.substring(prefix.length)); }
+				catch (error) { return ""; }
+			}
+		}
+		return "";
+	';
 	}
 }

@@ -16,7 +16,8 @@
     "paragonie/sodium_compat": "^1|^2",
     "monolog/monolog": "^1.18|^2|^3",
     "michelf/php-markdown": "~1.9.1",
-    "php": "~8.4.0"
+    "php": "~8.4.0",
+    "laminas/laminas-escaper": "^2.19"
   },
   "extra": {
     "installer-name": "core"
@@ -27,5 +28,21 @@
   "support": {
     "source": "https://github.com/webdevhayes/fuel-core-remastered",
     "issues": "https://github.com/webdevhayes/fuel-core-remastered/issues"
+  },
+  "require-dev": {
+    "ext-simplexml": "*",
+    "phpunit/phpunit": "^13.5",
+    "ext-curl": "*",
+    "ext-openssl": "*"
+  },
+  "config": {
+    "allow-plugins": {
+      "composer/installers": true
+    },
+    "sort-packages": true
+  },
+  "scripts": {
+    "test:remaster": "@php vendor/bin/phpunit --configuration phpunit.remaster.xml",
+    "test": "@test:remaster"
   }
 }
