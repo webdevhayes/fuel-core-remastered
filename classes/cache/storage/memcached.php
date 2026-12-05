@@ -20,6 +20,12 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	const PROPS_TAG = 'Fuel_Cache_Properties';
 
 	/**
+	 * v2 uses namespace/section generations instead of enumerable indexes.
+	 * Upgrading starts a cold cache; legacy keys are left to expire or be evicted.
+	 */
+	const KEY_VERSION = 'fuel:v2:';
+
+	/**
 	 * @var  array  driver specific configuration
 	 */
 	protected $config = array();
@@ -28,6 +34,13 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	 * @var  Memcached  storage for the memcached object
 	 */
 	protected static $memcached = false;
+
+	/**
+	 * Exact data version read successfully, used only for automatic cleanup.
+	 * GET_EXTENDED requires ext-memcached 3.0 or later (the PHP 7+ extension API).
+	 */
+	protected $_read_key = null;
+	protected $_read_cas = null;
 
 	// ---------------------------------------------------------------------
 
@@ -48,7 +61,7 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 		if (static::$memcached === false)
 		{
 			// make sure we have memcached servers configured
-			$this->config['servers'] = $this->_validate_config('servers', $this->config['servers']);
+			$this->config['servers'] = $this->_validate_config('servers', isset($this->config['servers']) ? $this->config['servers'] : null);
 
 			// do we have the PHP memcached extension available
 			if ( ! class_exists('Memcached') )
@@ -87,28 +100,11 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	{
 		foreach($dependencies as $dep)
 		{
-			// get the section name and identifier
-			$sections = explode('.', $dep);
-			if (count($sections) > 1)
-			{
-				$identifier = array_pop($sections);
-				$sections = '.'.implode('.', $sections);
-
-			}
-			else
-			{
-				$identifier = $dep;
-				$sections = '';
-			}
-
-			// get the cache index
-			$index = static::$memcached->get($this->config['cache_id'].$sections);
-
-			// get the key from the index
-			$key = isset($index[$identifier][0]) ? $index[$identifier] : false;
-
-			// key found and newer?
-			if ($key === false or $key[1] > $this->created)
+			// Read in the dependency's current generation, including its expiration.
+			$dependency = clone $this;
+			$dependency->identifier = $dep;
+			if ( ! $dependency->_get() or $dependency->created > $this->created
+				or ($dependency->expiration !== null and $dependency->expiration < 0))
 			{
 				return false;
 			}
@@ -123,7 +119,7 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	public function delete()
 	{
 		// get the memcached key for the cache identifier
-		$key = $this->_get_key(true);
+		$key = $this->_get_key();
 
 		// delete the key from the memcached server
 		if ($key and static::$memcached->delete($key) === false)
@@ -138,46 +134,60 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	}
 
 	/**
-	 * Purge all caches
+	 * Retire only the data version whose expiration/dependencies were checked.
+	 * A short-lived invalid payload acts as a tombstone. Deleting after CAS would
+	 * race with a subsequent writer, so let the tombstone expire on the server.
+	 */
+	protected function _delete_expired()
+	{
+		if ($this->_read_key !== null and $this->_read_cas !== null)
+		{
+			if ( ! static::$memcached->cas($this->_read_cas, $this->_read_key, '', 1))
+			{
+				$result = static::$memcached->getResultCode();
+				if ($result !== \Memcached::RES_DATA_EXISTS and $result !== \Memcached::RES_NOTFOUND
+					and $result !== \Memcached::RES_NOTSTORED)
+				{
+					throw new \FuelException('Memcached returned error code "'.$result.'" on expiry cleanup. Check your configuration.');
+				}
+			}
+		}
+
+		$this->_read_key = $this->_read_cas = null;
+		$this->reset();
+	}
+
+	/**
+	 * Invalidate a namespace, or a section and all its descendant sections.
 	 *
-	 * @param   string  $section  limit purge to subsection
+	 * Only null means the entire namespace. Empty strings are invalid; "0" is
+	 * an ordinary section. The item named exactly like a section is not inside
+	 * that section (delete_all('users') removes 'users.one', not 'users').
+	 *
+	 * A write overlapping a clear may belong to the old generation and be
+	 * discarded. Old values cannot become visible again if metadata is evicted.
+	 * Values are reclaimed by their TTL or Memcached eviction, not a server flush.
+	 *
+	 * @param   null|string  $section  limit purge to subsection
 	 * @return  bool
 	 */
 	public function delete_all($section)
 	{
-		// determine the section index name
-		$section = empty($section) ? '' : '.'.$section;
-
-		// get the directory index
-		$index = static::$memcached->get($this->config['cache_id'].'__DIR__');
-
-		if (is_array($index))
+		if ($section !== null)
 		{
-			// limit the delete if we have a valid section
-			if ( ! empty($section))
+			if ( ! is_string($section) and ! is_int($section))
 			{
-				$dirs = in_array($section, $index) ? array($section) : array();
+				throw new \InvalidArgumentException('A cache section must be a non-empty string, or null to clear the namespace.');
 			}
-			else
-			{
-				$dirs = $index;
-			}
-
-			// loop through the indexes, delete all stored keys, then delete the indexes
-			foreach ($dirs as $dir)
-			{
-				$list = static::$memcached->get($dir);
-				foreach ($list as $item)
-				{
-					static::$memcached->delete($item[0]);
-				}
-				static::$memcached->delete($dir);
-			}
-
-			// update the directory index
-			$index = array_diff($index, $dirs);
-			static::$memcached->set($this->config['cache_id'].'__DIR__', $index);
+			$section = static::stringify_identifier($section);
 		}
+
+		if (static::$memcached->set($this->_generation_key($section), $this->_new_key(), 0) === false)
+		{
+			throw new \FuelException('Memcached returned error code "'.static::$memcached->getResultCode().'" on invalidation. Check your configuration.');
+		}
+
+		return true;
 	}
 
 	// ---------------------------------------------------------------------
@@ -208,6 +218,11 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	 */
 	protected function unprep_contents($payload)
 	{
+		if ( ! is_string($payload))
+		{
+			throw new \UnexpectedValueException('Cache has bad formatting');
+		}
+
 		$properties_end = strpos($payload, '{{/'.static::PROPS_TAG.'}}');
 		if ($properties_end === FALSE)
 		{
@@ -226,6 +241,7 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 		$this->expiration       = is_null($props['expiration']) ? null : (int) ($props['expiration'] - time());
 		$this->dependencies     = $props['dependencies'];
 		$this->content_handler  = $props['content_handler'];
+		$this->handler_object  = null;
 	}
 
 	/**
@@ -236,7 +252,8 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	 */
 	protected function _set()
 	{
-		// get the memcached key for the cache identifier
+		// Take one generation snapshot. Never retry this write into a generation
+		// created by a concurrent clear, which would republish invalidated data.
 		$key = $this->_get_key();
 
 		$payload = $this->prep_contents();
@@ -253,9 +270,6 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 			throw new \FuelException('Memcached returned error code "'.static::$memcached->getResultCode().'" on write. Check your configuration.');
 		}
 
-		// update the index
-		$this->_update_index($key);
-
 		return true;
 	}
 
@@ -266,20 +280,42 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	 */
 	protected function _get()
 	{
-		// get the memcached key for the cache identifier
-		$key = $this->_get_key();
+		$this->_read_key = $this->_read_cas = null;
+		$generations = $this->_get_generations();
+		$key = $this->_key_from_generations($generations);
 
 		// fetch the cached data from the Memcached server
-		$payload = static::$memcached->get($key);
+		$entry = static::$memcached->get($key, null, \Memcached::GET_EXTENDED);
+		if ($entry === false)
+		{
+			if (static::$memcached->getResultCode() !== \Memcached::RES_NOTFOUND)
+			{
+				throw new \FuelException('Memcached returned error code "'.static::$memcached->getResultCode().'" on read. Check your configuration.');
+			}
+			return false;
+		}
+
+		// Reject a generation changed before this read's final metadata check.
+		$current = $this->_read_generations(array_keys($generations));
+		foreach ($generations as $name => $generation)
+		{
+			if ( ! isset($current[$name]) or $current[$name] !== $generation)
+			{
+				return false;
+			}
+		}
 
 		try
 		{
-			$this->unprep_contents($payload);
+			$this->unprep_contents($entry['value']);
 		}
 		catch (\UnexpectedValueException $e)
 		{
 			return false;
 		}
+
+		$this->_read_key = $key;
+		$this->_read_cas = $entry['cas'];
 
 		return true;
 	}
@@ -297,7 +333,7 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 		switch ($name)
 		{
 			case 'cache_id':
-				if (empty($value) or ! is_string($value))
+				if ( ! is_string($value) or $value === '')
 				{
 					$value = 'fuel';
 				}
@@ -347,108 +383,114 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	}
 
 	/**
-	 * Get's the memcached key belonging to the cache identifier
+	 * Get the versioned key belonging to the current identifier/generations.
 	 *
-	 * @param   bool  $remove  if true, remove the key retrieved from the index
+	 * @param   bool  $remove  retained for compatibility; there is no index to remove
 	 * @return  string
 	 */
 	protected function _get_key($remove = false)
 	{
-		// get the current index information
-		list($identifier, $sections, $index) = $this->_get_index();
-
-		// get the key from the index
-		$key = isset($index[$identifier][0]) ? $index[$identifier][0] : false;
-
-		if ($remove === true)
-		{
-			if ( $key !== false )
-			{
-				unset($index[$identifier]);
-				static::$memcached->set($this->config['cache_id'].$sections, $index);
-			}
-		}
-		else
-		{
-			// create a new key if needed
-			$key === false and $key = $this->_new_key();
-		}
-		return $key;
+		return $this->_key_from_generations($this->_get_generations());
 	}
 
 	/**
-	 * Generate a new unique key for the current identifier
+	 * Generate an unpredictable generation token, never a reusable default.
 	 *
 	 * @return  string
 	 */
 	protected function _new_key()
 	{
-		$key = '';
-		while (strlen($key) < 32)
-		{
-			$key .= mt_rand(0, mt_getrandmax());
-		}
-		return md5($this->config['cache_id'].'_'.uniqid($key, TRUE));
+		return bin2hex(random_bytes(16));
 	}
 
 	/**
-	 * Get the section index
+	 * Namespace and section are independently encoded to avoid dotted-ID
+	 * collisions. Hashing also bounds every Memcached key below 250 bytes.
 	 *
-	 * @return  array  containing the identifier, the sections, and the section index
+	 * @param   null|string  $section  null denotes the namespace generation
+	 * @return  string
 	 */
-	protected function _get_index()
+	protected function _generation_key($section)
 	{
-		// get the section name and identifier
-		$sections = explode('.', $this->identifier);
-		if (count($sections) > 1)
-		{
-			$identifier = array_pop($sections);
-			$sections = '.'.implode('.', $sections);
-
-		}
-		else
-		{
-			$identifier = $this->identifier;
-			$sections = '';
-		}
-
-		// get the cache index and return it
-		return array($identifier, $sections, static::$memcached->get($this->config['cache_id'].$sections));
+		return static::KEY_VERSION.hash('sha256', $this->config['cache_id']).':g:'
+			.($section === null ? 'root' : hash('sha256', $section));
 	}
 
 	/**
-	 * Update the section index
+	 * Derive the data key from the complete ancestor-generation snapshot.
 	 *
-	 * @param  string  cache key
+	 * @param   array  $generations
+	 * @return  string
 	 */
-	protected function _update_index($key)
+	protected function _key_from_generations(array $generations)
 	{
-		// get the current index information
-		list($identifier, $sections, $index) = $this->_get_index();
+		return static::KEY_VERSION.hash('sha256', $this->config['cache_id']).':v:'
+			.hash('sha256', serialize(array($this->identifier, $generations)));
+	}
 
-		// create a new index and store the key
-		is_array($index) or $index = array();
-
-		// store the key in the index and write the index back
-		$index[$identifier] = array($key, $this->created);
-		static::$memcached->set($this->config['cache_id'].$sections, $index, 0);
-
-		// get the directory index
-		$index = static::$memcached->get($this->config['cache_id'].'__DIR__');
-
-		if (is_array($index))
+	/**
+	 * Fetch metadata together; connection errors are not ordinary cache misses.
+	 */
+	protected function _read_generations(array $keys)
+	{
+		$generations = static::$memcached->getMulti($keys);
+		$result = static::$memcached->getResultCode();
+		if ($generations === false or ($result !== \Memcached::RES_SUCCESS and $result !== \Memcached::RES_NOTFOUND))
 		{
-			if (!in_array($this->config['cache_id'].$sections, $index))
+			throw new \FuelException('Memcached returned error code "'.static::$memcached->getResultCode().'" on metadata read. Check your configuration.');
+		}
+		return $generations;
+	}
+
+	/**
+	 * Read or atomically initialize the root and every ancestor section token.
+	 * No local memoization: another worker can invalidate between any two calls.
+	 * A missing/evicted token is replaced with a fresh random token, so surviving
+	 * old values cannot reappear even when their metadata has been lost.
+	 *
+	 * @return  array  ordered metadata-key => generation-token map
+	 */
+	protected function _get_generations()
+	{
+		$keys = array($this->_generation_key(null));
+		$parts = explode('.', $this->identifier);
+		array_pop($parts);
+		$path = array();
+		foreach ($parts as $part)
+		{
+			$path[] = $part;
+			$keys[] = $this->_generation_key(implode('.', $path));
+		}
+
+		$found = $this->_read_generations($keys);
+		$generations = array();
+		foreach ($keys as $key)
+		{
+			for ($attempt = 0; ! isset($found[$key]) and $attempt < 5; $attempt++)
 			{
-				$index[] = $this->config['cache_id'].$sections;
+				$token = $this->_new_key();
+				if (static::$memcached->add($key, $token, 0))
+				{
+					$found[$key] = $token;
+					break;
+				}
+				if (static::$memcached->getResultCode() !== \Memcached::RES_NOTSTORED
+					and static::$memcached->getResultCode() !== \Memcached::RES_DATA_EXISTS)
+				{
+					throw new \FuelException('Memcached returned error code "'.static::$memcached->getResultCode().'" on metadata initialization. Check your configuration.');
+				}
+
+				// Another worker initialized this key first. Use its winning token.
+				$found = array_merge($found, $this->_read_generations(array($key)));
 			}
-		}
-		else
-		{
-			$index = array($this->config['cache_id'].$sections);
+			if ( ! isset($found[$key]) or ! is_string($found[$key])
+				or preg_match('/^[a-f0-9]{32}$/D', $found[$key]) !== 1)
+			{
+				throw new \FuelException('Memcached cache generation is unavailable or invalid.');
+			}
+			$generations[$key] = $found[$key];
 		}
 
-		// update the directory index
-		static::$memcached->set($this->config['cache_id'].'__DIR__', $index, 0);
+		return $generations;
 	}
 }

@@ -225,7 +225,19 @@ class Input
 	 */
 	public static function server($index = null, $default = null)
 	{
-		return (func_num_args() === 0) ? $_SERVER : \Arr::get($_SERVER, strtoupper($index), $default);
+		if (func_num_args() === 0)
+		{
+			return $_SERVER;
+		}
+
+		// Explicit null has historically selected the empty key, not the map.
+		$index === null and $index = '';
+		if ( ! is_string($index))
+		{
+			throw new \TypeError('Input::server() expects a string or null index.');
+		}
+
+		return \Arr::get($_SERVER, strtoupper($index), $default);
 	}
 
 	/**
@@ -238,6 +250,12 @@ class Input
 	public static function headers($index = null, $default = null)
 	{
 		static $headers = null;
+		$all = func_num_args() === 0;
+		$index === null and $index = '';
+		if ( ! is_string($index))
+		{
+			throw new \TypeError('Input::headers() expects a string or null index.');
+		}
 
 		// do we need to fetch the headers?
 		if ($headers === null)
@@ -263,7 +281,7 @@ class Input
 			}
 		}
 
-		return empty($headers) ? $default : ((func_num_args() === 0) ? $headers : \Arr::get(array_change_key_case($headers), strtolower($index), $default));
+		return empty($headers) ? $default : ($all ? $headers : \Arr::get(array_change_key_case($headers), strtolower($index), $default));
 	}
 
 	/**

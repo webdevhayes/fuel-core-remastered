@@ -16,19 +16,24 @@ namespace Fuel\Core;
 class Database_MySQLi_Result extends \Database_Result
 {
 	/**
-	 * Sets the total number of rows and stores the result locally.
-	 *
-	 * @param  mixed   $result     query result
-	 * @param  string  $sql        SQL query
-	 * @param  mixed   $as_object  object
+	 * @var bool Whether every row has been fetched from the native result.
 	 */
-	public function __construct($result, $sql, $as_object)
-	{
-		parent::__construct($result, $sql, $as_object);
+	protected $_exhausted = false;
 
-		// Find the number of rows in the result
-		$this->_total_rows = $result->num_rows;
-	}
+	/**
+	 * @var bool Whether the result has been explicitly closed.
+	 */
+	protected $_closed = false;
+
+	/**
+	 * @var int|null First row retained by an explicit count() operation.
+	 */
+	protected $_buffer_start = null;
+
+	/**
+	 * @var mixed Current row before output sanitization.
+	 */
+	protected $_raw_row;
 
 	/**
 	 * Result destruction cleans up all open result sets.
@@ -37,22 +42,101 @@ class Database_MySQLi_Result extends \Database_Result
 	 */
 	public function __destruct()
 	{
-		if ($this->_result instanceof \MySQLi_Result)
-		{
-			$this->_result->free();
-		}
+		$this->close();
 	}
 
 	/**
-	 * Get a cached database result from the current result iterator.
+	 * Release the native cursor, including unread rows, and any retained rows.
+	 * Call this after stopping a streaming iteration early to reuse its connection.
+	 *
+	 * @return void
+	 */
+	public function close()
+	{
+		$this->_closed = true;
+		$this->_row = $this->_raw_row = null;
+		$this->_results = null;
+		$this->_free_result();
+	}
+
+	/**
+	 * Materialize the current row and all remaining rows into a cached result.
+	 * Rows already passed by the iterator cannot be recovered.
 	 *
 	 *     $cachable = serialize($result->cached());
 	 *
-	 * @return  Database_PDO_Cached
+	 * @return Database_MySQLi_Cached
 	 */
 	public function cached()
 	{
-		return new \Database_MySQLi_Cached($this->_result, $this->_query, $this->_as_object);
+		if ($this->_closed and ! $this->_exhausted)
+		{
+			throw new \Database_Exception('Cannot materialize an unbuffered result closed before all rows were fetched.');
+		}
+
+		$rows = array();
+		$this->_current_row === -1 and $this->next();
+
+		while ($this->valid())
+		{
+			$rows[] = $this->_raw_row;
+			$this->next();
+		}
+
+		$result = new \Database_MySQLi_Cached($rows, $this->_query, $this->_as_object);
+		$this->_sanitization_enabled and $result->sanitize();
+
+		return $result;
+	}
+
+	/**
+	 * Consume the current row and all remaining rows, without rewinding a cursor.
+	 * Use cached() before iteration when a repeatable result is required.
+	 *
+	 * @param string|null $key
+	 * @param string|null $value
+	 * @return array
+	 */
+	public function as_array($key = null, $value = null)
+	{
+		return $this->cached()->as_array($key, $value);
+	}
+
+	/**
+	 * Count all rows. Counting before EOF explicitly buffers the current and
+	 * remaining rows so subsequent iteration does not lose data. Earlier rows
+	 * contribute to the count but cannot be rewound unless they were buffered.
+	 *
+	 * @return int
+	 * @throws \Database_Exception If closed before the total became known.
+	 */
+	#[\ReturnTypeWillChange]
+	public function count()/*: int*/
+	{
+		if ( ! $this->_exhausted)
+		{
+			if ($this->_closed)
+			{
+				throw new \Database_Exception('Cannot count an unbuffered result closed before all rows were fetched.');
+			}
+
+			$rows = array();
+			$this->_buffer_start = max(0, $this->_current_row);
+
+			if ($this->valid())
+			{
+				$rows[$this->_current_row] = $this->_raw_row;
+			}
+
+			while (($row = $this->_fetch_row()) !== null)
+			{
+				$rows[$this->_total_rows - 1] = $row;
+			}
+
+			$this->_results = $rows;
+		}
+
+		return $this->_total_rows;
 	}
 
 	/**************************
@@ -60,30 +144,149 @@ class Database_MySQLi_Result extends \Database_Result
 	 *************************/
 
 	/**
-	 * Implements [Iterator::next], returns the next row.
+	 * Implements [Iterator::next], fetching only the next row during streaming.
 	 *
 	 * @return  mixed
 	 */
-	public function next()
+	#[\ReturnTypeWillChange]
+	public function next()/*: void*/
 	{
-		// Convert the result into an array, as PDOStatement::rowCount is not reliable
-		if ($this->_as_object === false)
+		if ($this->_closed)
 		{
-			$this->_row = $this->_result->fetch_array(MYSQLI_ASSOC);
+			return null;
 		}
-		elseif (is_string($this->_as_object))
+
+		if (is_array($this->_results))
 		{
-			$this->_row = $this->_result->fetch_object($this->_as_object);
+			$this->_current_row < $this->_total_rows and ++$this->_current_row;
+			$this->_raw_row = isset($this->_results[$this->_current_row]) ? $this->_results[$this->_current_row] : null;
 		}
 		else
 		{
-			$this->_row = $this->_result->fetch_object();
+			$this->_raw_row = $this->_fetch_row();
+			$this->_current_row = $this->_raw_row === null ? $this->_total_rows : $this->_total_rows - 1;
 		}
 
-		// sanitize the data if needed
-		$this->_sanitizate();
+		$this->_row = $this->_raw_row;
+		try
+		{
+			$this->_sanitizate();
+		}
+		catch (\Throwable $e)
+		{
+			$this->close();
+			throw $e;
+		}
 
 		return $this->_row;
+	}
+
+	/**
+	 * Start iteration, or rewind only when all earlier rows have been retained.
+	 *
+	 * @throws \Database_Exception If streaming has passed an unbuffered row.
+	 */
+	#[\ReturnTypeWillChange]
+	public function rewind()/*: void*/
+	{
+		if ($this->_closed)
+		{
+			throw new \Database_Exception('Cannot rewind a closed database result.');
+		}
+
+		if ($this->_buffer_start === 0 and is_array($this->_results))
+		{
+			$this->_current_row = -1;
+			$this->next();
+		}
+		elseif ($this->_current_row === -1)
+		{
+			$this->next();
+		}
+		elseif (($this->_current_row === 0 and $this->valid()) or ($this->_exhausted and $this->_total_rows === 0))
+		{
+			// Starting foreach after inspecting the first row must not skip it.
+			return;
+		}
+		else
+		{
+			throw new \Database_Exception('Cannot rewind an unbuffered database result. Call cached() before iterating when earlier rows are needed.');
+		}
+	}
+
+	/**
+	 * The next fetched row determines validity; num_rows is unknown before EOF.
+	 *
+	 * @return bool
+	 */
+	#[\ReturnTypeWillChange]
+	public function valid()/*: bool*/
+	{
+		return ! $this->_closed and $this->_current_row >= 0 and $this->_row !== null;
+	}
+
+	/**
+	 * Fetch one native row and release the cursor on EOF or a fetch failure.
+	 *
+	 * @return array|object|null
+	 */
+	protected function _fetch_row()
+	{
+		if ($this->_exhausted)
+		{
+			return null;
+		}
+
+		try
+		{
+			if ($this->_as_object === false)
+			{
+				$row = $this->_result->fetch_assoc();
+			}
+			elseif (is_string($this->_as_object))
+			{
+				$row = $this->_result->fetch_object($this->_as_object);
+			}
+			else
+			{
+				$row = $this->_result->fetch_object();
+			}
+
+			if ($row === false)
+			{
+				throw new \Database_Exception('Failed to fetch a row from an unbuffered database result.');
+			}
+		}
+		catch (\Throwable $e)
+		{
+			$this->close();
+			throw $e;
+		}
+
+		if ($row === null)
+		{
+			$this->_exhausted = true;
+			$this->_free_result();
+		}
+		else
+		{
+			++$this->_total_rows;
+		}
+
+		return $row;
+	}
+
+	/**
+	 * Free a native cursor once. EOF can release it while buffered rows remain.
+	 */
+	protected function _free_result()
+	{
+		if ($this->_result !== null)
+		{
+			$result = $this->_result;
+			$this->_result = null;
+			$result->free();
+		}
 	}
 
 }

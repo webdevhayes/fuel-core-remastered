@@ -28,7 +28,8 @@ return array(
 	 *  Browscap
 	 * -------------------------------------------------------------------------
 	 *
-	 *  Manual browscap parsing configuration.
+	 *  Manual browscap refresh configuration. Normal requests read a prepared
+	 *  snapshot; run Agent::refresh_browscap() from a CLI/deployment job.
 	 *
 	 *  This will be used when your PHP installation has no browscap defined
 	 *  in your php.ini, httpd.conf or .htaccess, and you can't configure one.
@@ -53,15 +54,35 @@ return array(
 		 *
 		 *  For major browsers and search engines only:
 		 *
-		 *      'http://browscap.org/stream?q=Lite_PHP_BrowsCapINI'
+		 *      'https://browscap.org/stream?q=Lite_PHP_BrowsCapINI'
 		 *
-		 *  For full list ( about 3x of the lite version ):
+		 *  For the full list:
 		 *
-		 *      'http://browscap.org/stream?q=Full_PHP_BrowsCapINI'
+		 *      'https://browscap.org/stream?q=Full_PHP_BrowsCapINI'
+		 *
+		 *  Remote refresh requires cURL. TLS peer and hostname checks are always
+		 *  enabled. Redirects, non-HTTPS URLs and URL credentials are rejected.
 		 *
 		 */
 
-		'url' => 'http://browscap.org/stream?q=Lite_PHP_BrowsCapINI',
+		'url' => 'https://browscap.org/stream?q=Lite_PHP_BrowsCapINI',
+
+		// Compatibility opt-in only: refresh missing/stale data during a lookup.
+		// Leave false to keep downloads and INI parsing out of web requests.
+		'allow_request_downloads' => false,
+
+		// Connection and total transfer deadlines in seconds (including body).
+		'connect_timeout' => 5,
+		'timeout' => 20,
+
+		// The default body limit is 8 MiB. Verify the chosen source's size and
+		// resource needs before increasing this limit (maximum 128 MiB).
+		'max_bytes' => 8388608,
+		'max_entries' => 50000,
+
+		// Optional trusted CA bundle for a private HTTPS source. Null uses the
+		// system CA store; there is no option to disable certificate validation.
+		'ca_file' => null,
 
 		/**
 		 * ---------------------------------------------------------------------
@@ -72,11 +93,12 @@ return array(
 		 *
 		 *  Possible values are:
 		 *
-		 *      'local', 'wrapper' or 'curl'
+		 *      'local' or 'curl'. The legacy 'wrapper' spelling remains an alias
+		 *      for the same bounded, verified cURL transport.
 		 *
 		 */
 
-		'method' => 'wrapper',
+		'method' => 'curl',
 
 		/**
 		 * ---------------------------------------------------------------------
@@ -128,8 +150,7 @@ return array(
 			 *
 			 *  [!] WARNING:
 			 *
-			 *  The 'wrapper' method only supports 'basic'. Other methods
-			 *  will be evaluated as 'none'.
+			 *  'wrapper' now uses the same cURL proxy configuration as 'curl'.
 			 *
 			 */
 
@@ -168,12 +189,10 @@ return array(
 	 *  Cache
 	 * -------------------------------------------------------------------------
 	 *
-	 *  The agent class caches all matched agent strings for future reference
-	 *  so the browscap file doesn't need to be loaded, as it's quite large.
-	 *
-	 *  Also, the parsed and condensed browscap ini file is stored in cache as
-	 *  well, so when a new user agent string needs to be looked up, no further
-	 *  parsing is needed.
+	 *  A validated, compiled snapshot is stored without backend expiry. Normal
+	 *  requests may keep using the last good snapshot until a deployment/CLI
+	 *  refresh replaces it. Cache eviction or explicit invalidation can still
+	 *  remove it; absent data produces the documented unknown/false defaults.
 	 *
 	 */
 
@@ -195,7 +214,9 @@ return array(
 		 *  Expiration
 		 * ---------------------------------------------------------------------
 		 *
-		 *  Number of seconds after which a cached agent result expires.
+		 *  Refresh interval for the explicit request-download compatibility mode.
+		 *  It does not discard the last good snapshot. With the default mode,
+		 *  schedule explicit refreshes independently of incoming requests.
 		 *
 		 *	Default value is 604800 (every 7 days)
 		 *

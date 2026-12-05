@@ -227,19 +227,9 @@ class Database_MySQLi_Connection extends \Database_Connection
 		// If no custom caching is given, use the global setting
 		is_null($caching) and $caching = $this->_config['enable_cache'];
 
-		// Make sure the database is connected
-		if ($this->_connection)
-		{
-			// Make sure the connection is still alive
-			if ( ! $this->_connection->ping())
-			{
-				throw new \Database_Exception($this->_connection->error.' [ '.$sql.' ]', $this->_connection->errno, null, $this->_connection->errno);
-			}
-		}
-		else
-		{
-			$this->connect();
-		}
+		// The query itself reports a lost connection. mysqli::ping() is
+		// deprecated in PHP 8.4 and adds an unnecessary round trip per query.
+		$this->_connection or $this->connect();
 
 		if (\Fuel::$profiling and ! empty($this->_config['profiling']))
 		{

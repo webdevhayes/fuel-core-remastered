@@ -92,6 +92,15 @@ abstract class Cache_Storage_Driver
 	abstract public function delete();
 
 	/**
+	 * Remove the version found expired by get(). Drivers with concurrent writers
+	 * can override this without changing the public explicit-delete contract.
+	 */
+	protected function _delete_expired()
+	{
+		$this->delete();
+	}
+
+	/**
 	 * Flushes the whole cache for a specific storage type or just a part of it when $section is set
 	 * (might not work with all storage drivers), defaults to the default storage type
 	 *
@@ -286,14 +295,14 @@ abstract class Cache_Storage_Driver
 		{
 			if ( ! is_null($this->expiration) and $this->expiration < 0)
 			{
-				$this->delete();
+				$this->_delete_expired();
 				throw new \CacheExpiredException('expired');
 			}
 
 			// Check dependencies and handle as expired on failure
 			if ( ! $this->check_dependencies($this->dependencies))
 			{
-				$this->delete();
+				$this->_delete_expired();
 				throw new \CacheExpiredException('expired');
 			}
 		}
@@ -379,13 +388,13 @@ abstract class Cache_Storage_Driver
 		}
 
 		// When not yet set, use $handler or detect the preferred handler (string = string, otherwise serialize)
-		if (empty($this->content_handler) && empty($handler))
+		if (empty($this->content_handler))
 		{
 			if ( ! empty($handler))
 			{
 				$this->content_handler = $handler;
 			}
-			if (is_string($this->contents))
+			elseif (is_string($this->contents))
 			{
 				$this->content_handler = \Config::get('cache.string_handler', 'string');
 			}

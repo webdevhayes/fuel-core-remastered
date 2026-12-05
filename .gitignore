@@ -13,3 +13,5 @@ nbproject/
 *.tmproj
 *.sublime-project
 *.sublime-workspace
+/vendor/
+/.phpunit.cache/

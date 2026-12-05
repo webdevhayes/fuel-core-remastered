@@ -440,13 +440,11 @@ class Database_PDO_Connection extends \Database_Connection
 
 		$result = $this->_connection->quote($value);
 
-		// poor-mans workaround for the fact that not all drivers implement quote()
-		if (empty($result))
+		// Quoting rules depend on the driver, connection charset and SQL mode.
+		// A generic quote-doubling fallback cannot safely replace PDO::quote().
+		if ($result === false)
 		{
-			if ( ! is_numeric($value))
-			{
-				$result = "'".str_replace("'", "''", $value)."'";
-			}
+			throw new \Database_Exception('The PDO driver cannot quote values safely. Use a driver that supports PDO::quote().');
 		}
 
 		return $result;

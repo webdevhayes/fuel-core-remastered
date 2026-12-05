@@ -31,7 +31,7 @@ class Html
 	/**
 	 * Creates an html link
 	 *
-	 * @param	string	$href	the url
+	 * @param	string|null	$href	the url, or null for the base URL
 	 * @param	string	$text	the text value
 	 * @param	array	$attr	the attributes array
 	 * @param	bool	$secure	true to force https, false to force http
@@ -39,6 +39,12 @@ class Html
 	 */
 	public static function anchor($href, $text = null, $attr = array(), $secure = null)
 	{
+		$href === null and $href = '';
+		if ( ! is_string($href))
+		{
+			throw new \TypeError('Html::anchor() expects a string or null URL.');
+		}
+
 		if ( ! preg_match('#^(\w+://|javascript:|\#)# i', $href))
 		{
 			$urlparts = explode('?', $href, 2);
@@ -129,9 +135,19 @@ class Html
 	 */
 	public static function mail_to_safe($email, $text = null, $subject = null, $attr = array())
 	{
+		if ( ! is_string($email))
+		{
+			throw new \TypeError('Html::mail_to_safe() expects a string email address.');
+		}
+		$parts = explode('@', $email, 2);
+		if (count($parts) !== 2 or $parts[0] === '' or $parts[1] === '')
+		{
+			throw new \InvalidArgumentException('Html::mail_to_safe() requires an email address with a local part and domain.');
+		}
+
 		$text or $text = str_replace('@', '[at]', $email);
 
-		$email = explode("@", $email);
+		$email = $parts;
 
 		$subject and $subject = '?subject='.$subject;
 
