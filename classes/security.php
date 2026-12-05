@@ -49,6 +49,11 @@ class Security
 	 */
 	public static function _init()
 	{
+		if (static::csrf_mode() === 'session') // Reject misspellings rather than silently downgrading.
+		{
+			static::session_csrf_settings();
+		}
+		static::$csrf_token = false;
 		static::$csrf_token_key = \Config::get('security.csrf_token_key', 'fuel_csrf_token');
 		static::$csrf_old_token = \Input::cookie(static::$csrf_token_key, false);
 		if ( ! is_string(static::$csrf_old_token) or static::$csrf_old_token === '')
@@ -59,8 +64,7 @@ class Security
 		// if csrf automatic checking is enabled, and it fails validation, bail out!
 		if (\Config::get('security.csrf_autoload', false))
 		{
-			$check_token_methods = \Config::get('security.csrf_autoload_methods', array('post', 'put', 'patch', 'delete'));
-			if (in_array(strtolower(\Input::method()), $check_token_methods) and ! static::check_token())
+			if ( ! static::check_request())
 			{
 				if (\Config::get('security.csrf_bad_request_on_fail', false))
 				{
@@ -295,6 +299,12 @@ class Security
 	 */
 	public static function check_token($value = null)
 	{
+		if (static::csrf_mode() === 'session')
+		{
+			$value === null and $value = static::session_token_input();
+			return static::check_session_token($value);
+		}
+
 		if ($value === null)
 		{
 			$value = \Input::param(static::$csrf_token_key, \Input::json(static::$csrf_token_key, null));
@@ -319,12 +329,206 @@ class Security
 	}
 
 	/**
+	 * Apply the configured request policy. Matching exemption verifiers must
+	 * authenticate this request independently and return the boolean true.
+	 */
+	public static function check_request()
+	{
+		$method = strtoupper(\Input::method());
+		$transport_method = strtoupper(\Input::server('REQUEST_METHOD', $method));
+		if (static::csrf_mode() === 'session')
+		{
+			// Content type, AJAX and the legacy method list cannot disable protection.
+			if (in_array($method, array('GET', 'HEAD', 'OPTIONS'), true) and
+				in_array($transport_method, array('GET', 'HEAD', 'OPTIONS'), true))
+			{
+				return true;
+			}
+		}
+		else
+		{
+			$methods = \Config::get('security.csrf_autoload_methods', array('post', 'put', 'patch', 'delete'));
+			if ( ! in_array(strtolower($method), $methods))
+			{
+				return true;
+			}
+		}
+
+		$exemptions = \Config::get('security.csrf_exemptions', array());
+		if ( ! is_array($exemptions))
+		{
+			throw new \SecurityException('CSRF exemptions must be explicit method/URI verifier policies.');
+		}
+		$seen = array();
+		foreach ($exemptions as $policy)
+		{
+			if ( ! is_array($policy) or ! isset($policy['method'], $policy['uri'], $policy['verify']) or
+				! is_string($policy['method']) or ! preg_match('/\A[A-Z]+\z/D', $policy['method']) or
+				! is_string($policy['uri']) or $policy['uri'] !== ltrim($policy['uri'], '/') or
+				! is_callable($policy['verify']))
+			{
+				throw new \SecurityException('Each CSRF exemption requires one uppercase method, exact URI and callable verifier.');
+			}
+			$identity = $policy['method']."\0".$policy['uri'];
+			if (isset($seen[$identity]))
+			{
+				throw new \SecurityException('Duplicate CSRF exemption method/URI policies are ambiguous.');
+			}
+			$seen[$identity] = true;
+		}
+		$uri = $exemptions ? ltrim(\Input::uri(), '/') : null;
+		foreach ($exemptions as $policy)
+		{
+			if ($policy['method'] === $method and $transport_method === $method and $policy['uri'] === $uri)
+			{
+				// Do not accept truthy identity strings, promises, or a missing verifier.
+				// Failed independent authentication cannot fall back to a CSRF token.
+				return call_user_func($policy['verify'], $method, $policy['uri']) === true;
+			}
+		}
+
+		return static::check_token();
+	}
+
+	/** Only the explicit compatibility and session modes are supported. */
+	protected static function csrf_mode()
+	{
+		$mode = \Config::get('security.csrf_mode', 'legacy');
+		if ($mode !== 'legacy' and $mode !== 'session')
+		{
+			throw new \SecurityException('security.csrf_mode must be legacy or session.');
+		}
+		return $mode;
+	}
+
+	/** Validate configuration before using it for signing or verification. */
+	protected static function session_csrf_settings()
+	{
+		$name = \Config::get('security.csrf_token_key', 'fuel_csrf_token');
+		if ( ! is_string($name) or ! preg_match('/\A[a-zA-Z_][a-zA-Z0-9_-]{0,127}\z/D', $name))
+		{
+			throw new \SecurityException('Session CSRF requires a valid form-field token name.');
+		}
+		$keys = \Config::get('security.csrf_keys', array());
+		$key_id = \Config::get('security.csrf_key_id', 'current');
+		$ttl = \Config::get('security.csrf_token_ttl', 7200);
+		if ( ! is_array($keys) or count($keys) < 1 or count($keys) > 8 or
+			! is_string($key_id) or ! preg_match('/\A[a-zA-Z][a-zA-Z0-9_-]{0,31}\z/D', $key_id) or
+			! array_key_exists($key_id, $keys))
+		{
+			throw new \SecurityException('Session CSRF requires a valid active key ID and a keyring containing 1 to 8 keys.');
+		}
+		foreach ($keys as $id => $key)
+		{
+			if ( ! is_string($id) or ! preg_match('/\A[a-zA-Z][a-zA-Z0-9_-]{0,31}\z/D', $id) or
+				! is_string($key) or strlen($key) < 32 or strlen($key) > 1024)
+			{
+				throw new \SecurityException('Session CSRF signing keys require valid IDs and 32 to 1024 bytes of secret material.');
+			}
+		}
+		if ( ! is_int($ttl) or $ttl < 1 or $ttl > 86400)
+		{
+			throw new \SecurityException('security.csrf_token_ttl must be an integer from 1 to 86400 seconds.');
+		}
+		return array('keys' => $keys, 'key_id' => $key_id, 'ttl' => $ttl);
+	}
+
+	/** Resolve the configured authentication session; never silently create a different named one. */
+	protected static function csrf_session()
+	{
+		$name = \Config::get('security.csrf_session', null);
+		if ($name !== null and ( ! is_string($name) or $name === ''))
+		{
+			throw new \SecurityException('security.csrf_session must be null or an existing session cookie name.');
+		}
+		$session = \Session::instance($name);
+		if ( ! $session instanceof \Session_Driver or $session->get_state() !== 'started' or
+			! $session->get_config('encrypt_cookie') or $session->csrf_binding() === false)
+		{
+			throw new \SecurityException('Session CSRF requires an active session with authenticated encryption of its cookie.');
+		}
+		return $session;
+	}
+
+	/** Read a header or request body, never the URL or an attacker-chosen cookie. */
+	protected static function session_token_input()
+	{
+		$header = \Config::get('security.csrf_token_header', 'X-CSRF-Token');
+		if ( ! is_string($header) or ! preg_match('/\A[a-zA-Z][a-zA-Z0-9-]{0,63}\z/D', $header))
+		{
+			throw new \SecurityException('security.csrf_token_header must be an HTTP header name.');
+		}
+		$value = \Input::headers($header, null);
+		if ($value !== null)
+		{
+			return $value;
+		}
+		$method = strtolower(\Input::method());
+		if (in_array($method, array('post', 'put', 'patch', 'delete'), true))
+		{
+			$value = \Input::$method(static::$csrf_token_key, null);
+			if ($value !== null)
+			{
+				return $value;
+			}
+		}
+		return \Input::json(static::$csrf_token_key, null);
+	}
+
+	/** Verify a bounded, versioned token without invalidating other tabs or requests. */
+	protected static function check_session_token($value)
+	{
+		$settings = static::session_csrf_settings();
+		if ( ! is_string($value) or strlen($value) > 256 or
+			! preg_match('/\Av1\.([a-zA-Z][a-zA-Z0-9_-]{0,31})\.([1-9][0-9]{0,10})\.([0-9a-f]{64})\.([0-9a-f]{64})\z/D', $value, $parts))
+		{
+			return false;
+		}
+		$issued = (int) $parts[2];
+		$now = static::csrf_time();
+		if ( ! isset($settings['keys'][$parts[1]]) or $issued > $now or $now - $issued >= $settings['ttl'])
+		{
+			return false;
+		}
+		$session = static::csrf_session();
+		$payload = substr($value, 0, strrpos($value, '.'));
+		return hash_equals(static::session_token_mac($payload, $session, $settings['keys'][$parts[1]]), $parts[4]);
+	}
+
+	/** Length-prefix the session identity; it never appears in the transmitted token. */
+	protected static function session_token_mac($payload, $session, $key)
+	{
+		$name = $session->get_config('cookie_name');
+		$binding = $session->csrf_binding();
+		$message = 'FuelPHP-CSRF-v1'."\0".strlen($name).':'.$name.strlen($binding).':'.$binding.$payload;
+		return hash_hmac('sha256', $message, $key);
+	}
+
+	/** Isolated for deterministic expiration regression tests. */
+	protected static function csrf_time()
+	{
+		return time();
+	}
+
+	/**
 	 * Fetch CSRF Token for the next request
 	 *
 	 * @return  string
 	 */
 	public static function fetch_token()
 	{
+		if (static::csrf_mode() === 'session')
+		{
+			$settings = static::session_csrf_settings();
+			if ( ! is_string(static::$csrf_token) or
+				strpos(static::$csrf_token, 'v1.'.$settings['key_id'].'.') !== 0 or
+				! static::check_session_token(static::$csrf_token))
+			{
+				static::set_token(true);
+			}
+			return static::$csrf_token;
+		}
+
 		if (static::$csrf_token !== false)
 		{
 			return static::$csrf_token;
@@ -354,6 +558,19 @@ class Security
 	 */
 	public static function set_token($rotate = true)
 	{
+		if (static::csrf_mode() === 'session')
+		{
+			if ($rotate === false and is_string(static::$csrf_token) and static::check_session_token(static::$csrf_token))
+			{
+				return;
+			}
+			$settings = static::session_csrf_settings();
+			$session = static::csrf_session();
+			$payload = 'v1.'.$settings['key_id'].'.'.static::csrf_time().'.'.bin2hex(random_bytes(32));
+			static::$csrf_token = $payload.'.'.static::session_token_mac($payload, $session, $settings['keys'][$settings['key_id']]);
+			return; // Session mode never publishes a JavaScript-readable CSRF cookie.
+		}
+
 		// re-use old token when found (= not expired) and expiration is used (otherwise always reset)
 		if ($rotate === false and is_string(static::$csrf_old_token) and static::$csrf_old_token !== '')
 		{
@@ -408,6 +625,12 @@ class Security
 	/** Build a function body without creating temporary JavaScript globals. */
 	protected static function js_token_reader()
 	{
+		if (static::csrf_mode() === 'session')
+		{
+			// Explicit same-origin response delivery; authentication cookies remain HttpOnly.
+			return 'return '.json_encode(static::fetch_token(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR).';';
+		}
+
 		$name = json_encode(static::$csrf_token_key, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
 		return '
 		var prefix = '.$name.' + "=";

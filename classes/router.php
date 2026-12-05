@@ -19,6 +19,68 @@ class Router
 	 */
 	public static $routes = array();
 
+	/** Module errors are registered separately from application routes. */
+	protected static $module_errors = array();
+	/** Exact owned Route instances, so unload cannot remove an application replacement. */
+	protected static $module_route_names = array();
+
+	/** Register namespaced routes without replacing application error routes. */
+	public static function add_module_routes($module, array $routes, $prepend = true)
+	{
+		$module = strtolower($module);
+		$normal = array();
+		$errors = array();
+		foreach ($routes as $path => $options)
+		{
+			if (is_string($path) and preg_match('/^_[45][0-9]{2}_$/D', $path))
+			{
+				if (is_array($options) and array_key_exists('name', $options))
+				{
+					unset($options['name']);
+					if (count($options) === 1 and ! is_array(reset($options)))
+					{
+						$options = reset($options);
+					}
+				}
+				$errors[$path] = $options instanceof \Route ? clone $options : new \Route($path, $options, null, null, $path);
+				continue;
+			}
+			$path = $path === '_root_' ? $module : (strpos($path, $module.'/') === 0 || $path === $module ? $path : $module.'/'.$path);
+			$name = $path;
+			if (is_array($options) and array_key_exists('name', $options))
+			{
+				$name = $options['name'];
+				if (preg_match('/^_[45][0-9]{2}_$/D', $name))
+				{
+					throw new \InvalidArgumentException('A module route cannot use an application error-route name as an alias.');
+				}
+				unset($options['name']);
+				if (count($options) === 1 and ! is_array(reset($options))) $options = reset($options);
+			}
+			$normal[$name] = $options instanceof \Route ? clone $options : new \Route($path, $options, null, null, $name);
+		}
+		// Finish validation before replacing the previously registered set.
+		static::remove_module_routes($module);
+		static::$module_errors[$module] = $errors;
+		static::$module_route_names[$module] = $normal;
+		static::$routes = $prepend ? $normal + static::$routes : array_replace(static::$routes, $normal);
+	}
+
+	public static function module_error_routes($module)
+	{
+		return static::$module_errors[strtolower($module)] ?? array();
+	}
+
+	public static function remove_module_routes($module)
+	{
+		$module = strtolower($module);
+		foreach (static::$module_route_names[$module] ?? array() as $name => $route)
+		{
+			if ((static::$routes[$name] ?? null) === $route) unset(static::$routes[$name]);
+		}
+		unset(static::$module_errors[$module], static::$module_route_names[$module]);
+	}
+
 	/**
 	 * Defines the controller class prefix. This allows you to namespace controllers
 	 */
@@ -209,15 +271,23 @@ class Router
 	 */
 	public static function process(\Request $request, $use_routes = true)
 	{
-		static $stack = array();
+		return static::process_request($request, $use_routes, array());
+	}
+
+	/** Recursion state belongs to this lookup, including every exceptional exit. */
+	protected static function process_request(\Request $request, $use_routes, array $stack)
+	{
 
 		$match = false;
 		$resolved = null;
 
 		if ($use_routes)
 		{
-			foreach (static::$routes as $route)
+			foreach ($request->error_routes() + static::$routes as $route)
 			{
+				// Matching populates route state. Nested requests must not mutate
+				// the Route object retained by an already constructed request.
+				$route = clone $route;
 				if ($match = $route->parse($request))
 				{
 					break;
@@ -249,12 +319,9 @@ class Router
 				$stack[] = $uri;
 				$request = clone $request;
 				$request->uri = new Uri($uri);
-				return static::process($request, $use_routes);
+				return static::process_request($request, $use_routes, $stack);
 			}
 		}
-
-		// reset the resolve stack
-		$stack = array();
 
 		return $resolved;
 	}

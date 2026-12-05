@@ -230,6 +230,29 @@ final class DatabaseIntegrationTest extends TestCase
 			$connection->disconnect();
 		}
 	}
+
+	public function testPdoCurrentAndForwardIterationKeepTheFirstRow(): void
+	{
+		$name = 'remaster-pdo-result-'.bin2hex(random_bytes(6));
+		$connection = Database_Connection::instance($name, array(
+			'type' => 'pdo',
+			'connection' => array('dsn' => $this->dsn, 'username' => $this->username, 'password' => $this->password),
+			'identifier' => '`', 'charset' => 'utf8mb4', 'enable_cache' => false,
+		));
+		try
+		{
+			$result = $connection->query(\DB::SELECT, 'SELECT 1 AS id UNION ALL SELECT 2', false);
+			self::assertSame(1, (int) $result->current()['id']);
+			self::assertSame(array(1, 2), array_map('intval', array_column(iterator_to_array($result), 'id')));
+			self::assertSame(2, count($result));
+			self::assertSame(7, (int) $connection->query(\DB::SELECT, 'SELECT 7 AS id', false)->current()['id']);
+		}
+		finally
+		{
+			$connection->disconnect();
+			unset(Database_Connection::$instances[$name]);
+		}
+	}
 }
 
 final class DatabaseIntegrationRowFixture

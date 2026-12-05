@@ -168,6 +168,13 @@ return array(
 
 		'continue_on' => array(),
 
+		// Optional RFC 9457 error responses. Existing HTML/app responses remain
+		// the default; wildcard-only Accept headers do not opt into JSON.
+		'problem_details' => array(
+			'enabled' => false,
+			'allow_wildcards' => false,
+		),
+
 		/**
 		 * ---------------------------------------------------------------------
 		 *  Throttling
@@ -336,6 +343,19 @@ return array(
 		'csrf_autoload' => false,
 
 		'csrf_autoload_methods' => array('post', 'put', 'patch', 'delete'),
+
+		// Opt-in session-bound HMAC tokens. Legacy mode preserves existing forms.
+		// Session mode always checks unsafe methods when csrf_autoload is enabled,
+		// accepts body/X-CSRF-Token input, and uses encrypted cookie-only sessions.
+		// See docs/session-csrf.md before enabling it or changing authentication.
+		'csrf_mode' => 'legacy',
+		'csrf_session' => null, // null = default; otherwise an existing cookie name
+		'csrf_keys' => array(), // application secrets, each at least 32 bytes
+		'csrf_key_id' => 'current',
+		'csrf_token_ttl' => 7200, // session-mode tokens: 1..86400 seconds
+		'csrf_token_header' => 'X-CSRF-Token',
+		'csrf_exemptions' => array(), // exact method + URI + callable verifier
+
 
 		/**
 		 * ---------------------------------------------------------------------

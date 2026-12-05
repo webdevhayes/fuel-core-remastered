@@ -5,7 +5,7 @@
  * Usage: php tools/verify.php [--php=/path/to/php] [--composer=/path/to/composer.phar]
  *                            [--forks=/parent/of/the/five/companion/checkouts]
  *
- * Requires PHP CLI 8.4, Composer 2, and companion checkouts using the remastered
+ * Requires PHP CLI 8.4, 8.5 or 8.6, Composer 2, and companion checkouts using the remastered
  * package identities. Application files and source repositories are not edited.
  * The temporary consumer and its logs are retained as verification evidence.
  *
@@ -108,7 +108,7 @@ try
 		'name' => 'webdevhayes/remaster-compatibility-fixture',
 		'description' => 'Synthetic compatibility checks',
 		'license' => 'MIT',
-		'require' => array('php' => '~8.4.0', 'fuelphp/upload' => '^2.0.10'),
+		'require' => array('php' => '~8.4.0 || ~8.5.0 || ~8.6.0', 'fuelphp/upload' => '^2.0.10'),
 		'repositories' => array(),
 		'config' => array('vendor-dir' => 'fuel/vendor', 'allow-plugins' => array('composer/installers' => true)),
 		'extra' => array('installer-paths' => array()),

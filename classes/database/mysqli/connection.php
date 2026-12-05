@@ -110,12 +110,12 @@ class Database_MySQLi_Connection extends \Database_Connection
 				throw new \Database_Exception(str_replace($password, str_repeat('*', 10), $this->_connection->error), $this->_connection->errno, null, $this->_connection->errno);
 			}
 		}
-		catch (\ErrorException $e)
+		catch (\ErrorException | \mysqli_sql_exception $e)
 		{
 			// No connection exists
 			$this->_connection = null;
 
-			throw new \Database_Exception(str_replace($password, str_repeat('*', 10), $e->getMessage()), $e->getCode(), $e, $e->getCode());
+			throw new \Database_Exception(str_replace((string) $password, str_repeat('*', 10), $e->getMessage()), $e->getCode(), $e, $e->getCode());
 		}
 
 		// \xFF is a better delimiter, but the PHP driver uses underscore
@@ -177,6 +177,7 @@ class Database_MySQLi_Connection extends \Database_Connection
 
 					// and reset the savepoint depth
 					$this->_transaction_depth = 0;
+					$this->_in_transaction = false;
 				}
 
 			}
@@ -308,6 +309,7 @@ class Database_MySQLi_Connection extends \Database_Connection
 
 		// Set the last query
 		$this->last_query = $sql;
+		$this->record_write($type);
 
 		if ($type === \DB::SELECT)
 		{

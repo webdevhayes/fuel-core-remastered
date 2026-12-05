@@ -1,14 +1,14 @@
 # Security and performance foundation
 
-This change implements the first group of fixes from the [upstream review](upstream-triage-2026-12-05.md). The [tracking issue](https://github.com/webdevhayes/fuel-core-remastered/issues/1) links the completed work and the remaining modernization backlog.
+This document records the first group of fixes from the [upstream review](upstream-triage-2026-12-05.md). The [tracking issue](https://github.com/webdevhayes/fuel-core-remastered/issues/1) links the completed work and the remaining modernization backlog.
 
 The application migration policy is to preserve existing controllers, models and routes and introduce modern capabilities progressively. This is an experimental development foundation, not a stable framework release or a claim that every Fuel application now runs on current PHP.
 
 ## Runtime and package identity
 
-The package retains the concurrently introduced `webdevhayes/fuel-core-remastered` Composer identity, `core` installation name and conflict with the original `fuel/core` package. The PHP constraint remains `~8.4.0`. Applications must replace the old requirement deliberately and retain their expected installer paths; this package does not declare a wildcard replacement for all upstream versions.
+The package retains the concurrently introduced `webdevhayes/fuel-core-remastered` Composer identity, `core` installation name and conflict with the original `fuel/core` package. At that foundation checkpoint the PHP constraint was `~8.4.0`. The subsequent [modern runtime work](remaster-modern-runtime.md) documents the expanded development matrix. Applications must replace the old requirement deliberately and retain their expected installer paths; this package does not declare a wildcard replacement for all upstream versions.
 
-Contributor tests use PHPUnit 13.5 and require PHP 8.4.1 or later. Use a maintained PHP 8.4 patch release. PHP 8.5 and 8.6 are future verification targets; widen the constraint only after the corresponding framework, companion-package and application checks pass. The committed dependency lock reproduces this repository's development environment and does not control a consuming application's lock file.
+Contributor tests use PHPUnit 13.5 and require PHP 8.4.1 or later. PHP 8.5 and 8.6 were future verification targets at this checkpoint and have since passed the documented core, companion and synthetic-consumer checks. Existing application and deployment acceptance remain separate gates. The committed dependency lock reproduces this repository's development environment and does not control a consuming application's lock file.
 
 The dependency additions include Laminas Escaper. The existing production autoloader map was moved into `bootstrap_autoload.php` so the runtime and standalone regression harness use the same map. The test bootstrap does not replace PHPUnit's handlers with the production exception/shutdown handlers. The existing application-layout tests remain available; updated lifecycle signatures alone do not make the whole legacy suite verified.
 
@@ -16,11 +16,11 @@ See [testing instructions](remaster-testing.md) for commands, service configurat
 
 ### Executed verification on 5 December 2026
 
-The final combined regression run passed **210 tests and 618 assertions**, with zero failures, errors or skipped tests, on PHP 8.4.28 / PHPUnit 13.5.1. It used real MariaDB 11.8.9 and Memcached 1.6.38 services, plus the local HTTPS fixture and Node.js execution of generated CSRF helpers. The focused regressions also reproduced the original database, cache, nullable-input and Unicode defects against isolated copies of the reviewed upstream source.
+The foundation checkpoint combined regression run passed **210 tests and 618 assertions**, with zero failures, errors or skipped tests, on PHP 8.4.28 / PHPUnit 13.5.1. It used real MariaDB 11.8.9 and Memcached 1.6.38 services, plus the local HTTPS fixture and Node.js execution of generated CSRF helpers. The focused regressions also reproduced the original database, cache, nullable-input and Unicode defects against isolated copies of the reviewed upstream source.
 
 The portable consumer verifier passed a fresh Composer installation of core and the five companion packages, production `Fuel::init()`, application class overrides, ten CLI assertions, real Oil task execution, invalid-core-path rejection and real HTTP 200/404 responses. Composer strict validation, locked advisory audit and platform checks passed for the contributor environment and the synthetic consumer. Independent review found additional cursor-cleanup, cache-expiry race and Agent refresh-state/validation defects during implementation; all were fixed and covered before this result was recorded.
 
-The [testing guide](remaster-testing.md#executed-consumer-check) records exact companion revisions and reproduction commands. No hosted CI workflow or stable release was created by these checks.
+The [testing guide](remaster-testing.md#foundation-consumer-checkpoint) records exact companion revisions and reproduction commands. No hosted CI workflow or stable release was created by these checks.
 
 ## Context-specific output encoding — issue #2
 

@@ -24,6 +24,10 @@ class Database_SQLite_Builder_Update extends \Database_Query_Builder_Update
 	 */
 	public function compile($db = null)
 	{
+		if ($this->_limit !== null or ! empty($this->_order_by) or ! empty($this->_join))
+		{
+			throw new \LogicException('SQLite UPDATE builders do not support LIMIT, ORDER BY or JOIN; use an explicit key subquery.');
+		}
 		if ( ! $db instanceof \Database_Connection)
 		{
 			// Get the database instance

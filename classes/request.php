@@ -41,6 +41,12 @@ class Request
 	 */
 	protected static $active = false;
 
+	/** Origin error routes outlive stack cleanup, without retaining exceptions. */
+	protected static $error_contexts = null;
+
+	/** This request's module error-route snapshot. */
+	protected $error_routes = array();
+
 	/**
 	 * Generates a new request.  The request is then set to be the active
 	 * request.  If this is the first request, then save that as the main
@@ -66,17 +72,35 @@ class Request
 			return $class::forge($uri, $options, $method);
 		}
 
-		$request = new static($uri, isset($options['route']) ? $options['route'] : true, $method);
-		if (static::$active)
+		$previous_main = static::$main;
+		$previous_active = static::$active;
+		$previous_language = \Config::get('language', 'en');
+		try
 		{
-			$request->parent = static::$active;
-			static::$active->children[] = $request;
+			$request = new static($uri, isset($options['route']) ? $options['route'] : true, $method, $options['error_routes'] ?? null);
+			if (static::$active)
+			{
+				$request->parent = static::$active;
+				static::$active->children[] = $request;
+			}
+
+			// fire any request created events
+			\Event::instance()->has_events('request_created') and \Event::instance()->trigger('request_created', '', 'none');
+
+			return $request;
 		}
-
-		// fire any request created events
-		\Event::instance()->has_events('request_created') and \Event::instance()->trigger('request_created', '', 'none');
-
-		return $request;
+		catch (\Throwable $error)
+		{
+			isset($request) and static::remember_error($error, $request->error_routes());
+			if (isset($request) and $request->parent)
+			{
+				$request->parent->children = array_values(array_filter($request->parent->children, static function ($child) use ($request) { return $child !== $request; }));
+			}
+			static::$main = $previous_main;
+			static::$active = $previous_active;
+			\Config::set('language', $previous_language);
+			throw $error;
+		}
 	}
 
 	/**
@@ -150,6 +174,7 @@ class Request
 		if ($full)
 		{
 			static::$main = null;
+			static::$active = null;
 		}
 	}
 
@@ -256,6 +281,61 @@ class Request
 	 */
 	protected $children = array();
 
+	/** The reserved error routes for this request's module. */
+	public function error_routes()
+	{
+		return $this->error_routes;
+	}
+
+	protected function load_module_error_routes($module)
+	{
+		$path = \Module::exists($module);
+		if ($path and is_file($path.'config/routes.php'))
+		{
+			\Router::add_module_routes($module, \Fuel::load($path.'config/routes.php'));
+		}
+		$this->error_routes = \Router::module_error_routes($module);
+	}
+
+	protected static function remember_error(\Throwable $error, array $routes)
+	{
+		static::$error_contexts === null and static::$error_contexts = new \WeakMap();
+		// Preserve the innermost origin while an exception propagates outward.
+		if ( ! isset(static::$error_contexts[$error])) static::$error_contexts[$error] = $routes;
+	}
+
+	/**
+	 * Render an uncaught request error using its original module scope.
+	 * This is the replacement for front controllers reading global error routes.
+	 */
+	public static function error_response(\Throwable $error)
+	{
+		$status = \Http_Problem::status($error);
+		if (\Http_Problem::should_render()) return \Http_Problem::response($status);
+		$context = static::$active ?: static::$main;
+		$routes = static::$error_contexts[$error] ?? ($context ? $context->error_routes() : array());
+		$key = '_'.$status.'_';
+		if (isset($routes[$key]) or isset(\Router::$routes[$key]))
+		{
+			$previous_main = static::$main;
+			$previous_active = static::$active;
+			try
+			{
+				return static::forge($key, array('error_routes' => $routes))->execute(array($error))->response();
+			}
+			finally
+			{
+				static::$main = $previous_main;
+				static::$active = $previous_active;
+			}
+		}
+		if ($error instanceof \HttpException)
+		{
+			return $error->to_response();
+		}
+		return (new \HttpServerErrorException())->response();
+	}
+
 	/**
 	 * Creates the new Request object by getting a new URI object, then parsing
 	 * the uri with the Route class.
@@ -269,96 +349,90 @@ class Request
 	 * @param   string  $method  request method
 	 * @throws  \FuelException
 	 */
-	public function __construct($uri, $route = true, $method = null)
+	public function __construct($uri, $route = true, $method = null, $error_routes = null)
 	{
-		// store the raw request uri so input can access it
-		$this->uri = empty($uri) ? $uri : ltrim(parse_url($uri,  \PHP_URL_PATH), '/');
-
-		// forge a new input instance for this request
-		$this->input = \Input::forge($this, static::$active ? static::$active->input() : null);
-
-		// fetch the processed uri from Input so we have something to execute
-		$this->uri = new \Uri($this->input->uri());
-
-		// fetch the reuqest method for this request
-		$this->method = $method ?: $this->input->method();
-
-		// First request called is also the main request
-		if ( ! static::$main)
+		$previous_main = static::$main;
+		$previous_active = static::$active;
+		$previous_language = \Config::get('language', 'en');
+		try
 		{
-			static::$main = $this;
-			logger(\Fuel::L_INFO, 'Creating a new Request with URI = "'.$this->uri->get().'"', __METHOD__);
-		}
-		else
-		{
-			logger(\Fuel::L_INFO, 'Creating HMVC Request with URI = "'.$this->uri->get().'"', __METHOD__);
-		}
+			// store the raw request uri so input can access it
+			$this->uri = empty($uri) ? $uri : ltrim(parse_url($uri,  \PHP_URL_PATH), '/');
 
-		if (\Fuel::$profiling)
-		{
-			\Profiler::mark(__METHOD__.' Start route lookup');
-		}
+			// forge a new input instance for this request
+			$this->input = \Input::forge($this, static::$active ? static::$active->input() : null);
 
-		// check if a module was requested
-		if (count($this->uri->get_segments()) and $module_path = \Module::exists($this->uri->get_segment(1)))
-		{
-			// check if the module has routes
-			if (is_file($module_path .= 'config/routes.php'))
+			// fetch the processed uri from Input so we have something to execute
+			$this->uri = new \Uri($this->input->uri());
+
+			// fetch the reuqest method for this request
+			$this->method = $method ?: $this->input->method();
+
+			// First request called is also the main request
+			if ( ! static::$main)
 			{
-				$module = $this->uri->get_segment(1);
+				static::$main = $this;
+				logger(\Fuel::L_INFO, 'Creating a new Request with URI = "'.$this->uri->get().'"', __METHOD__);
+			}
+			else
+			{
+				logger(\Fuel::L_INFO, 'Creating HMVC Request with URI = "'.$this->uri->get().'"', __METHOD__);
+			}
 
-				// load and add the module routes
-				$module_routes = \Fuel::load($module_path);
+			if (\Fuel::$profiling)
+			{
+				\Profiler::mark(__METHOD__.' Start route lookup');
+			}
 
-				$reserve_routes = array(
-					'_root_' => $module,
-					'_403_'  => '_403_',
-					'_404_'  => '_404_',
-					'_500_'  => '_500_',
-					$module  => $module,
-				);
+			// Error routes belong to this request, never to Router::$routes.
+			if ($error_routes !== null)
+			{
+				if ( ! is_array($error_routes)) throw new \InvalidArgumentException('Error-route context must be an array.');
+				$this->error_routes = $error_routes;
+			}
+			elseif (preg_match('/^_[45][0-9]{2}_$/D', $this->uri->get()))
+			{
+				$context = static::$active ?: $previous_main;
+				$this->error_routes = $context ? $context->error_routes() : array();
+			}
+			$requested_module = null;
+			if (count($this->uri->get_segments()) and \Module::exists($this->uri->get_segment(1)))
+			{
+				$requested_module = $this->uri->get_segment(1);
+				$this->load_module_error_routes($requested_module);
+			}
 
-				$prepped_routes = array();
-				foreach($module_routes as $name => $_route)
-				{
-					if (isset($reserve_routes[$name]))
-					{
-						$name = $reserve_routes[$name];
-					}
-					elseif (strpos($name, $module.'/') !== 0)
-					{
-						$name = $module.'/'.$name;
-					}
+			$this->route = \Router::process($this, $route);
 
-					$prepped_routes[$name] = $_route;
-				};
+			if (\Fuel::$profiling)
+			{
+				\Profiler::mark(__METHOD__.' End route lookup');
+			}
 
-				// update the loaded list of routes
-				\Router::add($prepped_routes, null, true);
+			if ( ! $this->route)
+			{
+				return;
+			}
+
+			$this->module = $this->route->module;
+			$this->controller = $this->route->controller;
+			$this->action = $this->route->action;
+			$this->method_params = $this->route->method_params;
+			$this->named_params = $this->route->named_params;
+
+			if ( ! empty($this->route->module))
+			{
+				$this->add_path(\Module::exists($this->module));
+				if ($this->module !== $requested_module) $this->load_module_error_routes($this->module);
 			}
 		}
-
-		$this->route = \Router::process($this, $route);
-
-		if (\Fuel::$profiling)
+		catch (\Throwable $error)
 		{
-			\Profiler::mark(__METHOD__.' End route lookup');
-		}
-
-		if ( ! $this->route)
-		{
-			return;
-		}
-
-		$this->module = $this->route->module;
-		$this->controller = $this->route->controller;
-		$this->action = $this->route->action;
-		$this->method_params = $this->route->method_params;
-		$this->named_params = $this->route->named_params;
-
-		if ( ! empty($this->route->module))
-		{
-			$this->add_path(\Module::exists($this->module));
+			static::remember_error($error, $this->error_routes);
+			static::$main = $previous_main;
+			static::$active = $previous_active;
+			\Config::set('language', $previous_language);
+			throw $error;
 		}
 	}
 
@@ -377,30 +451,16 @@ class Request
 	 */
 	public function execute($method_params = null)
 	{
-		// fire any request started events
-		\Event::instance()->has_events('request_started') and \Event::instance()->trigger('request_started', '', 'none');
-
-		if (\Fuel::$profiling)
-		{
-			\Profiler::mark(__METHOD__.': Start of request for /'.$this->uri->get());
-		}
-
-		logger(\Fuel::L_INFO, 'Called', __METHOD__);
-
-		// Make the current request active
-		static::$active = $this;
-
-		if ( ! $this->route)
-		{
-			static::reset_request();
-			throw new \HttpNotFoundException();
-		}
-
-		// save the current language so we can restore it after the call
+		$previous_active = static::$active;
 		$current_language = \Config::get('language', 'en');
-
+		static::$active = $this;
 		try
 		{
+			\Event::instance()->has_events('request_started') and \Event::instance()->trigger('request_started', '', 'none');
+			if (\Fuel::$profiling) \Profiler::mark(__METHOD__.': Start of request for /'.$this->uri->get());
+			logger(\Fuel::L_INFO, 'Called', __METHOD__);
+			if ( ! $this->route) throw new \HttpNotFoundException();
+
 			if ($this->route->callable !== null)
 			{
 				$response = call_fuel_func_array($this->route->callable, array($this));
@@ -493,40 +553,37 @@ class Request
 				}
 			}
 
-			// restore the language setting
+
+			// Get the controller's output
+			if ($response instanceof Response)
+			{
+				$this->response = $response;
+			}
+			else
+			{
+				throw new \FuelException(get_class($this->controller_instance).'::'.$method.'() or the controller after() method must return a Response object.');
+			}
+
+			// fire any request finished events
+			\Event::instance()->has_events('request_finished') and \Event::instance()->trigger('request_finished', '', 'none');
+
+			if (\Fuel::$profiling)
+			{
+				\Profiler::mark(__METHOD__.': End of request for /'.$this->uri->get());
+			}
+
+			return $this;
+		}
+		catch (\Throwable $error)
+		{
+			static::remember_error($error, $this->error_routes);
+			throw $error;
+		}
+		finally
+		{
+			static::$active = $previous_active;
 			\Config::set('language', $current_language);
 		}
-		catch (\Exception $e)
-		{
-			static::reset_request();
-
-			// restore the language setting
-			\Config::set('language', $current_language);
-
-			throw $e;
-		}
-
-		// Get the controller's output
-		if ($response instanceof Response)
-		{
-			$this->response = $response;
-		}
-		else
-		{
-			throw new \FuelException(get_class($this->controller_instance).'::'.$method.'() or the controller after() method must return a Response object.');
-		}
-
-		// fire any request finished events
-		\Event::instance()->has_events('request_finished') and \Event::instance()->trigger('request_finished', '', 'none');
-
-		if (\Fuel::$profiling)
-		{
-			\Profiler::mark(__METHOD__.': End of request for /'.$this->uri->get());
-		}
-
-		static::reset_request();
-
-		return $this;
 	}
 
 	/**

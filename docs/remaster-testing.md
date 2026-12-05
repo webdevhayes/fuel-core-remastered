@@ -7,16 +7,15 @@ hosted CI service.
 
 ## Toolchain
 
-Use Composer 2 and PHP **8.4.1 or later** for development. The runtime manifest
-currently declares PHP `~8.4.0`; the slightly higher development minimum comes from
-[PHPUnit 13.5](https://packagist.org/packages/phpunit/phpunit). Use maintained PHP
-patch releases. PHP 8.4 is the current verified line. PHP 8.5 and 8.6 are future
-matrix targets; each must actually pass the required checks before the runtime
-constraint is widened or support is advertised.
+Use Composer 2 and a maintained PHP **8.4, 8.5 or 8.6** patch release.
+Contributor tests need at least PHP 8.4.1 because of
+[PHPUnit 13.5](https://packagist.org/packages/phpunit/phpunit). The runtime manifest
+declares `~8.4.0 || ~8.5.0 || ~8.6.0`. The [executed matrix](remaster-modern-runtime.md#executed-core-matrix)
+records exact versions and the PHP 8.6 Memcached development-extension limitation.
 
 Install the PHP extensions required by Composer, including mbstring, ctype, DOM,
 XMLWriter, SimpleXML, cURL and OpenSSL. Database and cache integration tests additionally need
-mysqli/pdo_mysql and memcached (PHP extension 3.0 or later) respectively. Those integrations use disposable
+mysqli/pdo_mysql, pdo_pgsql, pdo_sqlite and memcached (PHP extension 3.0 or later). Those integrations use disposable
 local or self-hosted services.
 
 The generated CSRF JavaScript regressions also require Node.js on PATH (or set
@@ -91,6 +90,21 @@ export FUEL_TEST_MEMCACHED_PORT='11211'
 ./scripts/test-remaster.sh --filter Cache
 ```
 
+For PostgreSQL and Redis, also configure dedicated disposable services:
+
+```sh
+export FUEL_TEST_PGSQL_DSN='pgsql:host=127.0.0.1;port=5432;dbname=fuel_remaster_test'
+export FUEL_TEST_PGSQL_USER='fuel_remaster_test'
+export FUEL_TEST_PGSQL_PASSWORD='<test database password>'
+export FUEL_TEST_REDIS_HOST='127.0.0.1'
+export FUEL_TEST_REDIS_PORT='6379'
+composer test:remaster
+```
+
+Redis regressions use logical databases 0 and 1, unique namespaces, Lua scripts
+and a controlled connection-close test. Use a dedicated test server/account.
+SQLite regressions create disposable local databases and need no external service.
+
 Absent optional service configuration produces explicit skips. A configured but
 unreachable service is a failure, not a reason to switch to a different driver.
 The Memcached tests must select and assert the Memcached backend; passing the
@@ -139,11 +153,11 @@ bootstrap described above. The existing [PowerShell verifier](../tools/verify.ps
 remains available for Windows.
 
 Use a core checkout containing this verifier. Clone the five public companion
-forks into a common parent directory on their package preparation branch:
+forks into a common parent directory on their current development branch:
 
 ```sh
 for package in auth email oil orm parser; do
-    git clone --branch codex/php84-packagist \
+    git clone --branch 1.9/develop \
         "https://github.com/webdevhayes/fuel-${package}-remastered.git"
 done
 ```
@@ -164,7 +178,7 @@ php tools/verify.php \
     --forks=/path/to/companion-checkouts
 ```
 
-This entry point requires PHP CLI 8.4, Composer 2, process creation, local TCP
+This entry point requires PHP CLI 8.4, 8.5 or 8.6, Composer 2, process creation, local TCP
 connections, the PHP HTTP stream wrapper, and access to Composer package sources.
 It checks that each checkout has its remastered package identity, then uses
 explicit Composer path repositories with mirroring rather than symlinks. The
@@ -189,7 +203,7 @@ core; the invalid-path check sets that variable deliberately. The verifier stops
 its HTTP server and retains the temporary consumer, its application lock file,
 source paths, and command/HTTP logs. The final line prints their location.
 
-### Executed consumer check
+### Foundation consumer checkpoint
 
 On 5 December 2026, the consumer check passed on **Linux, PHP 8.4.28 and Composer
 2.11.3**, using the current core changes and these public companion revisions:
@@ -209,8 +223,9 @@ resolution or checkout revision; this result is tied to the tested versions.
 Companion coverage here is package loading, with the named Oil task additionally
 executed. ORM queries, Auth login flows, Email transports, Parser engines,
 database TLS, full filesystem compatibility, and existing application upgrades
-require their own acceptance checks. This run does not establish PHP 8.5/8.6
-support or a production performance result.
+require their own acceptance checks. This earlier run did not establish PHP 8.5/8.6 support or a production
+performance result. The subsequent [modern runtime matrix](remaster-modern-runtime.md)
+and [companion feature checks](companion-acceptance.md) record the current expanded scope.
 
 ## Limits of the result
 

@@ -16,8 +16,10 @@
     "paragonie/sodium_compat": "^1|^2",
     "monolog/monolog": "^1.18|^2|^3",
     "michelf/php-markdown": "~1.9.1",
-    "php": "~8.4.0",
-    "laminas/laminas-escaper": "^2.19"
+    "php": "~8.4.0 || ~8.5.0 || ~8.6.0",
+    "laminas/laminas-escaper": "^2.19",
+    "psr/simple-cache": "^3.0",
+    "psr/log": "^1.1 || ^2.0 || ^3.0"
   },
   "extra": {
     "installer-name": "core"

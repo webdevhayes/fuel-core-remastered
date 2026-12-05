@@ -75,6 +75,12 @@ class DB
 		return \Database_Connection::instance($db);
 	}
 
+	/** Reset the optional sticky read pin between requests/jobs. */
+	public static function reset_read_consistency($db = null)
+	{
+		\Database_Connection::instance($db)->reset_read_consistency();
+	}
+
 	/**
 	 * Create a new [Database_Query_Builder_Select]. Each argument will be
 	 * treated as a column. To generate a `foo AS bar` alias, use an array.
@@ -91,7 +97,8 @@ class DB
 	 */
 	public static function select($args = null)
 	{
-		return \Database_Connection::instance(null, null, false)->select(func_get_args());
+		$db = \Database_Connection::instance();
+		return $db->select(func_get_args())->use_read_replica((string) $db);
 	}
 
 	/**
@@ -111,7 +118,8 @@ class DB
 			throw new \FuelException(__FUNCTION__ . ': Argument #1 ($columns) must be of type array, ' . gettype($columns) . ' given');
 		}
 
-		return \Database_Connection::instance(null, null, false)->select($columns);
+		$db = \Database_Connection::instance();
+		return $db->select($columns)->use_read_replica((string) $db);
 	}
 
 	/**

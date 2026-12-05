@@ -1,0 +1,13 @@
+{
+  "name": "webdevhayes/remaster-companion-feature-fixture",
+  "description": "Test-only dependencies for the synthetic companion acceptance application",
+  "license": "MIT",
+  "require": {
+    "php": "~8.4.0 || ~8.5.0 || ~8.6.0",
+    "twig/twig": "^3.0"
+  },
+  "config": {
+    "allow-plugins": false,
+    "sort-packages": true
+  }
+}

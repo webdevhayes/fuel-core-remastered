@@ -21,14 +21,33 @@ abstract class HttpException extends \FuelException
 	 */
 	abstract protected function response();
 
+	/** Expose a response without changing protected application override contracts. */
+	public function to_response()
+	{
+		return $this->response();
+	}
+
 	/**
 	 * When this type of exception isn't caught this method is called by
 	 * Errorhandler::exception_handler() to deal with the problem.
 	 */
 	public function handle()
 	{
+		if (\Fuel::$is_cli)
+		{
+			$status = \Http_Problem::status($this);
+			\Cli::error('HTTP '.$status.' '.\Response::$statuses[$status].($this->getMessage() === '' ? '' : ': '.$this->getMessage()));
+			exit(1);
+		}
 		// get the exception response
-		$response = $this->response();
+		$response = $this->to_response();
+		if ($response->get_header('Content-Type') === 'application/problem+json')
+		{
+			while (ob_get_level() > 0)
+			{
+				if ( ! ob_end_clean()) break;
+			}
+		}
 
 		// send the response out
 		$response->send(true);

@@ -65,6 +65,9 @@ return array(
 		'enable_cache' => true,
 		'profiling'    => false,
 		'readonly'     => false,
+		// 'sticky' pins automatic reads to this primary after a successful write.
+		// Long-running workers must call DB::reset_read_consistency() per job.
+		'read_after_write' => false,
 	),
 
 	/**
@@ -96,6 +99,7 @@ return array(
 		'enable_cache' => false,
 		'profiling'    => false,
 		'readonly'     => false,
+		'read_after_write' => false,
 	),
 
 	/**

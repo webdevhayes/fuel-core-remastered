@@ -178,12 +178,14 @@ tests cover cold-cache defaults, lazy detection, explicit refresh, stale and
 legacy snapshots, disabled parsing, invalid INI structures and same-process
 refresh. These tests do not contact the public provider.
 
-On 5 December 2026, a separate manual attempt to retrieve and validate the
-current default provider database hit the configured cURL timeout. Consequently,
-the full database currently served by that provider has **not** been verified
-against the stricter parser in this change. Validate the chosen source during
-deployment before depending on detailed capability results; do not interpret
-the default URL as a provider availability or dataset compatibility guarantee.
+On 5 December 2026, a later manual validation resolved the earlier provider
+timeout. The configured Lite HTTPS endpoint returned **1,400,721 bytes**, SHA-256
+`4529cad9eac3971bcb377632e35b0e5b3bf2afb44b24b9dd6bee3db973ce303a`, and the stricter
+parser compiled **10,807 browser records** into a format-1 snapshot. TLS peer and
+hostname verification remained enabled, and redirects remained disabled. This
+checks the complete Lite dataset retrieved on that date; it does not promise
+future provider availability or validate the much larger Full dataset. Validate
+the chosen source during deployment before depending on capability results.
 
 The inherited matching algorithm is retained, including its limited parent
 inheritance behavior. This work establishes bounded refresh and predictable

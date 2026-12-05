@@ -88,6 +88,21 @@ class Route
 	 */
 	protected $search = null;
 
+	/** Verb routes hold nested Route instances that also carry match state. */
+	public function __clone()
+	{
+		if (is_array($this->translation))
+		{
+			foreach ($this->translation as $index => $route)
+			{
+				if (is_array($route) and isset($route[1]) and $route[1] instanceof self)
+				{
+					$this->translation[$index][1] = clone $route[1];
+				}
+			}
+		}
+	}
+
 	public function __construct($path, $translation = null, $case_sensitive = null, $strip_extension = null, $name = null)
 	{
 		$this->path = $path;

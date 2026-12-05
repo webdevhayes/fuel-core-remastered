@@ -31,6 +31,9 @@ class Migrate
 	 */
 	protected static $prefix = 'Fuel\\Migrations\\';
 
+	/** Hashes of migration definitions already included by this process. */
+	protected static $loaded_migrations = array();
+
 	/**
 	 * @var	string	name of the migration table
 	 */
@@ -74,13 +77,15 @@ class Migrate
 		// installs or upgrades the migration table to the current schema
 		static::table_version_check();
 
+		static::$migrations = array();
+
 		//get all installed migrations from db
 		$migrations = \DB::select()
 			->from(static::$table)
 			->order_by('type', 'ASC')
 			->order_by('name', 'ASC')
 			->order_by('migration', 'ASC')
-			->execute(static::$connection)
+			->execute(\DB::instance(static::$connection))
 			->as_array();
 
 		foreach($migrations as $migration)
@@ -90,13 +95,30 @@ class Migrate
 			static::$migrations[$migration['type']][$migration['name']][] = $migration['migration'];
 
 			// make sure we have this in the config too
-			$config = \Config::get('migrations.version.'.$migration['type'].'.'.$migration['name'], array());
-			is_array($config) or $config = array();
+			$config = static::config_versions($migration['name'], $migration['type']);
 			if ( ! in_array($migration['migration'], $config))
 			{
 				$config[] = $migration['migration'];
-				sort($config);
-				\Config::set('migrations.version.'.$migration['type'].'.'.$migration['name'], $config);
+			}
+			static::sort_migrations($config);
+			static::set_config_versions($migration['name'], $migration['type'], $config);
+		}
+		foreach (static::$migrations as &$components)
+		{
+			foreach ($components as &$history) static::sort_migrations($history);
+		}
+		unset($components, $history);
+		// Config may also name unapplied target versions. Normalize those lists
+		// without treating lexical SQL order or padding as numeric order.
+		$config = \Config::get('migrations');
+		foreach (($config['version'] ?? array()) as $type => $components)
+		{
+			if ( ! is_array($components)) continue;
+			foreach ($components as $name => $versions)
+			{
+				if ( ! is_array($versions) or count(array_filter($versions, 'is_array'))) continue;
+				static::sort_migrations($versions);
+				static::set_config_versions($name, $type, $versions);
 			}
 		}
 		// write the updated config
@@ -117,7 +139,7 @@ class Migrate
 	public static function version($version = null, $name = 'default', $type = 'app', $all = false)
 	{
 		// get the current version from the config
-		$all or $current = \Config::get('migrations.version.'.$type.'.'.$name);
+		$all or $current = static::config_versions($name, $type);
 
 		// any migrations defined?
 		if ( ! empty($current))
@@ -126,7 +148,7 @@ class Migrate
 			if (preg_match('/^(.*?)_(.*)$/', end($current), $match))
 			{
 				// determine the direction
-				$direction = (is_null($version) or $match[1] < $version) ? 'up' : 'down';
+				$direction = ($version === null or static::compare_versions(static::normalise_version($match[1]), static::normalise_version($version)) < 0) ? 'up' : 'down';
 
 				// fetch the migrations
 				if ($direction == 'up')
@@ -180,7 +202,7 @@ class Migrate
 	public static function current($name = 'default', $type = 'app')
 	{
 		// get the current version from the config
-		$current = \Config::get('migrations.version.'.$type.'.'.$name);
+		$current = static::config_versions($name, $type);
 
 		// any migrations defined?
 		if ( ! empty($current))
@@ -209,7 +231,7 @@ class Migrate
 	public static function up($version = null, $name = 'default', $type = 'app')
 	{
 		// get the current version info from the config
-		$current = \Config::get('migrations.version.'.$type.'.'.$name);
+		$current = static::config_versions($name, $type);
 
 		// get the last migration installed
 		$current = empty($current) ? null : end($current);
@@ -243,7 +265,7 @@ class Migrate
 	public static function down($version = null, $name = 'default', $type = 'app')
 	{
 		// get the current version info from the config
-		$current = \Config::get('migrations.version.'.$type.'.'.$name);
+		$current = static::config_versions($name, $type);
 
 		// any migrations defined?
 		if ( ! empty($current))
@@ -324,59 +346,91 @@ class Migrate
 	 */
 	protected static function run($migrations, $name, $type, $method = 'up')
 	{
-		// set a flag if configured
-		if ($flag = \Config::get('migrations.flag'))
+		if ( ! in_array($method, array('up', 'down'), true))
 		{
-			touch($flag);
+			throw new \InvalidArgumentException('A migration direction must be up or down.');
 		}
-
-		// storage for installed migrations
+		if (empty($migrations)) return array();
+		$previous_connection = \DBUtil::get_connection();
+		$flag = \Config::get('migrations.flag');
+		$created_flag = false;
 		$done = array();
-
-		static::$connection === null or \DBUtil::set_connection(static::$connection);
-
-		// Make sure we have class access
-		switch ($type)
+		try
 		{
-			case 'package':
-				\Package::load($name);
-				break;
-
-			case 'module':
-				\Module::load($name);
-				break;
-
-			default:
-		}
-
-		// Loop through the runnable migrations and run them
-		foreach ($migrations as $ver => $migration)
-		{
-			logger(\Fuel::L_INFO, 'Migrating to version: '.$ver);
-			$result = static::_run($migration['class'], $method);
-			if ($result === false)
+			if ($flag and ! file_exists($flag))
 			{
-				logger(\Fuel::L_INFO, 'Skipped migration to '.$ver.'.');
-				$done[] = false;
-				return $done;
+				$handle = @fopen($flag, 'x');
+				if ($handle === false)
+				{
+					throw new \FuelException('Could not create the in-migration flag.');
+				}
+				fclose($handle);
+				$created_flag = true;
+			}
+			\DBUtil::set_connection(static::$connection);
+			if ($type === 'package') \Package::load($name);
+			if ($type === 'module') \Module::load($name);
+
+			// Include and validate the whole selected batch before its first up/down.
+			foreach ($migrations as $migration)
+			{
+				if ( ! is_file($migration['path']) or hash_file('sha256', $migration['path']) !== $migration['hash'])
+				{
+					throw new \FuelException('Migration source changed after preflight: '.$migration['path']);
+				}
+				static::assert_declarations_available($migration['declarations'], $migration['path']);
+				include_once $migration['path'];
+				static::$loaded_migrations[$migration['path']] = $migration['hash'];
+				$class = $migration['class'];
+				if ( ! class_exists($class, false))
+				{
+					throw new \FuelException('Migration did not declare its expected class: '.$class);
+				}
+				$reflection = new \ReflectionClass($class);
+				if ( ! $reflection->isInstantiable() or ($reflection->getConstructor() and $reflection->getConstructor()->getNumberOfRequiredParameters() > 0))
+				{
+					throw new \FuelException('Migration must be instantiable without constructor arguments: '.$class);
+				}
+				foreach (array('up', 'down', 'before', 'after') as $action)
+				{
+					if ( ! $reflection->hasMethod($action))
+					{
+						if ($action === 'before' or $action === 'after') continue;
+						throw new \FuelException('Migration must declare public '.$action.'(): '.$class);
+					}
+					$call = $reflection->getMethod($action);
+					if ( ! $call->isPublic() or $call->getNumberOfRequiredParameters() > 0)
+					{
+						throw new \FuelException('Migration action must be public and require no arguments: '.$class.'::'.$action);
+					}
+				}
 			}
 
-			$file = basename($migration['path'], '.php');
-			$method == 'up' ? static::write_install($name, $type, $file) : static::write_revert($name, $type, $file);
-			$done[] = $file;
+			foreach ($migrations as $ver => $migration)
+			{
+				logger(\Fuel::L_INFO, 'Migrating to version: '.$ver);
+				if (static::_run($migration['class'], $method) === false)
+				{
+					logger(\Fuel::L_INFO, 'Skipped migration to '.$ver.'.');
+					$done[] = false;
+					return $done;
+				}
+				$file = basename($migration['path'], '.php');
+				$method === 'up' ? static::write_install($name, $type, $file) : static::write_revert($name, $type, $file);
+				$done[] = $file;
+			}
+			empty($done) or logger(\Fuel::L_INFO, 'Migrated to '.$ver.' successfully.');
+			return $done;
 		}
-
-		static::$connection === null or \DBUtil::set_connection(null);
-
-		empty($done) or logger(\Fuel::L_INFO, 'Migrated to '.$ver.' successfully.');
-
-		// remove a flag if configured
-		if ($flag)
+		finally
 		{
-			unlink($flag);
+			\DBUtil::set_connection($previous_connection);
+			// A pre-existing maintenance flag belongs to its creator, not this run.
+			if ($created_flag and file_exists($flag) and ! @unlink($flag))
+			{
+				throw new \FuelException('Could not remove the in-migration flag.');
+			}
 		}
-
-		return $done;
 	}
 
 	/**
@@ -395,16 +449,16 @@ class Migrate
 			'name' => $name,
 			'type' => $type,
 			'migration' => $file,
-		))->execute(static::$connection);
+		))->execute(\DB::instance(static::$connection));
 
 		// add the file to the list of run migrations
 		static::$migrations[$type][$name][] = $file;
 
 		// make sure the migrations are in the correct order
-		sort(static::$migrations[$type][$name]);
+		static::sort_migrations(static::$migrations[$type][$name]);
 
 		// and save the update to the environment config file
-		\Config::set('migrations.version.'.$type.'.'.$name, static::$migrations[$type][$name]);
+		static::set_config_versions($name, $type, static::$migrations[$type][$name]);
 		\Config::save(\Fuel::$env.DS.'migrations', 'migrations');
 	}
 
@@ -424,7 +478,7 @@ class Migrate
 			->where('name', $name)
 			->where('type', $type)
 			->where('migration', $file)
-		->execute(static::$connection);
+		->execute(\DB::instance(static::$connection));
 
 		// remove the file from the list of run migrations
 		if (($key = array_search($file, static::$migrations[$type][$name])) !== false)
@@ -433,10 +487,10 @@ class Migrate
 		}
 
 		// make sure the migrations are in the correct order
-		sort(static::$migrations[$type][$name]);
+		static::sort_migrations(static::$migrations[$type][$name]);
 
 		// and save the update to the config file
-		\Config::set('migrations.version.'.$type.'.'.$name, static::$migrations[$type][$name]);
+		static::set_config_versions($name, $type, static::$migrations[$type][$name]);
 		\Config::save(\Fuel::$env.DS.'migrations', 'migrations');
 	}
 
@@ -454,109 +508,214 @@ class Migrate
 	 */
 	protected static function find_migrations($name, $type, $start = null, $end = null, $direction = 'up')
 	{
-		// Load all *_*.php files in the migrations path
-		$method = '_find_'.$type;
-		if ( ! $files = static::$method($name))
-		{
-			return array();
-		}
-
-		// get the currently installed migrations from the DB
-		$current = \Arr::get(static::$migrations, $type.'.'.$name, array());
-
-		// storage for the result
+		$components = static::preflight(array(array('name' => $name, 'type' => $type)));
+		$files = $components[$type.':'.$name];
+		$current = static::$migrations[$type][$name] ?? array();
+		$start = $start === null ? null : static::normalise_version($start);
+		$end = $end === null ? null : static::normalise_version($end);
 		$migrations = array();
-
-		// normalize start and end values
-		if ( ! is_null($start))
+		foreach ($files as $version => $migration)
 		{
-			// if we have a prefix, use that
-			($pos = strpos($start, '_')) === false or $start = ltrim(substr($start, 0, $pos), '0');
-			is_numeric($start) and $start = (int) $start;
-		}
-		if ( ! is_null($end))
-		{
-			// if we have a prefix, use that
-			($pos = strpos($end, '_')) === false or $end = ltrim(substr($end, 0, $pos), '0');
-			is_numeric($end) and $end = (int) $end;
-		}
-
-		// filter the migrations out of bounds
-		foreach ($files as $file)
-		{
-			// get the version for this migration and normalize it
-			$migration = basename($file);
-			($pos = strpos($migration, '_')) === false or $migration = ltrim(substr($migration, 0, $pos), '0');
-			is_numeric($migration) and $migration = (int) $migration;
-
-			// add the file to the migrations list if it's in between version bounds
-			if ((is_null($start) or $migration > $start) and (is_null($end) or $migration <= $end))
+			if (($start === null or static::compare_versions($version, $start) > 0)
+				and ($end === null or static::compare_versions($version, $end) <= 0))
 			{
-				// see if it is already installed
-				if ( in_array(basename($file, '.php'), $current))
+				$installed = in_array(basename($migration['path'], '.php'), $current, true);
+				if (($direction === 'up' and ! $installed) or ($direction === 'down' and $installed))
 				{
-					// already installed. store it only if we're going down
-					$direction == 'down' and $migrations[$migration] = array('path' => $file);
-				}
-				else
-				{
-					// not installed yet. store it only if we're going up
-					$direction == 'up' and $migrations[$migration] = array('path' => $file);
+					$migrations[$version] = $migration;
 				}
 			}
 		}
-
-		// We now prepare to actually DO the migrations
-		// But first let's make sure that everything is the way it should be
-		foreach ($migrations as $ver => $migration)
-		{
-			// get the migration filename from the path
-			$migration['file'] = basename($migration['path']);
-
-			// make sure the migration filename has a valid format
-			if (preg_match('/^.*?_(.*).php$/', $migration['file'], $match))
-			{
-				// determine the classname for this migration
-				$class_name = ucfirst(strtolower($match[1]));
-
-				// load the file and determine the classname
-				include_once $migration['path'];
-				$class = static::$prefix.$class_name;
-
-				// make sure it exists in the migration file loaded
-				if ( ! class_exists($class, false))
-				{
-					throw new \FuelException(sprintf('Migration "%s" does not contain expected class "%s"', $migration['path'], $class));
-				}
-
-				foreach (array('up', 'down') as $method)
-				{
-					if (method_exists($class, $method))
-					{
-						$reflection = new \ReflectionMethod($class, $method);
-						if ( ! $reflection->isPublic())
-						{
-							throw new \FuelException(sprintf('Migration class "%s" must include public method "%s"', $class, $method));
-						}
-					}
-					else
-					{
-						throw new \FuelException(sprintf('Migration class "%s" must include public method "%s"', $class, $method));
-					}
-				}
-
-				$migrations[$ver]['class'] = $class;
-			}
-			else
-			{
-				throw new \FuelException(sprintf('Invalid Migration filename "%s"', $migration['path']));
-			}
-		}
-
-		// make sure the result is sorted properly with all version types
-		uksort($migrations, 'strnatcasecmp');
-
 		return $migrations;
+	}
+
+	/** Preferred namespace; generators should use Migrate_Namespace directly. */
+	public static function namespace_for($name = 'default', $type = 'app')
+	{
+		return \Migrate_Namespace::for_component($name, $type);
+	}
+
+	/**
+	 * Validate all selected components together before including any migration.
+	 * Each entry is array('name' => 'blog', 'type' => 'module'). No up/down runs.
+	 * History identities remain type/name/filename, independent of PHP namespaces.
+	 */
+	public static function preflight(array $components)
+	{
+		$result = array();
+		$declarations = array();
+		foreach ($components as $component)
+		{
+			if ( ! is_array($component) or ! isset($component['name'], $component['type']))
+			{
+				throw new \InvalidArgumentException('A migration component must contain name and type.');
+			}
+			$name = $component['name']; $type = $component['type'];
+			$namespace = static::namespace_for($name, $type);
+			$key = $type.':'.$name;
+			if (isset($result[$key])) continue;
+			$find = '_find_'.$type;
+			$result[$key] = array();
+			foreach (static::$find($name) as $file)
+			{
+				$path = realpath($file);
+				if ($path === false or ! is_file($path) or ! is_readable($path))
+				{
+					throw new \FuelException('Migration source is unavailable: '.$file);
+				}
+				if ( ! preg_match('/^([0-9]+)_([A-Za-z_][A-Za-z0-9_]*)\.php$/D', basename($path), $match))
+				{
+					throw new \FuelException('Invalid migration filename: '.$path);
+				}
+				$version = static::normalise_version($match[1]);
+				if (isset($result[$key][$version]))
+				{
+					throw new \FuelException('Duplicate migration version '.$version.' in '.$key.': '.$result[$key][$version]['path'].' and '.$path);
+				}
+				$source = file_get_contents($path);
+				if ($source === false) throw new \FuelException('Could not read migration source: '.$path);
+				$hash = hash('sha256', $source);
+				if (isset(static::$loaded_migrations[$path]) and static::$loaded_migrations[$path] !== $hash)
+				{
+					throw new \FuelException('An already loaded migration changed; start a fresh process: '.$path);
+				}
+				$classes = static::migration_declarations($source, $path);
+				$short = ucfirst(strtolower($match[2]));
+				$preferred = $namespace.'\\'.$short;
+				$legacy = static::$prefix.$short;
+				$class = isset($classes[strtolower($preferred)]) ? $classes[strtolower($preferred)]
+					: ($classes[strtolower($legacy)] ?? null);
+				if ($class === null)
+				{
+					throw new \FuelException('Migration '.$path.' must declare '.$preferred.' or legacy '.$legacy);
+				}
+				foreach ($classes as $identity => $declared)
+				{
+					if (isset($declarations[$identity]) and $declarations[$identity] !== $path)
+					{
+						throw new \FuelException('Duplicate migration declaration '.$declared.' in '.$declarations[$identity].' and '.$path.'; use component namespaces.');
+					}
+					$declarations[$identity] = $path;
+					static::assert_declarations_available(array($declared), $path);
+				}
+				$result[$key][$version] = array('path' => $path, 'class' => $class, 'hash' => $hash, 'declarations' => array_values($classes));
+			}
+			uksort($result[$key], array(static::class, 'compare_versions'));
+		}
+		return $result;
+	}
+
+	/** Check again after package/module loading as well as during preflight. */
+	protected static function assert_declarations_available(array $classes, $path)
+	{
+		foreach ($classes as $declared)
+		{
+			if (class_exists($declared, false) or interface_exists($declared, false) or trait_exists($declared, false))
+			{
+				$loaded = (new \ReflectionClass($declared))->getFileName();
+				if ($loaded === false or realpath($loaded) !== $path)
+				{
+					throw new \FuelException('Migration declaration '.$declared.' is already loaded from another file; use component namespaces.');
+				}
+			}
+		}
+	}
+
+	protected static function normalise_version($version)
+	{
+		if ( ! is_int($version) and ! is_string($version))
+		{
+			throw new \InvalidArgumentException('Migration versions must be decimal integers or migration filenames.');
+		}
+		if ( ! preg_match('/^([0-9]+)(?:_.*)?$/D', (string) $version, $match))
+		{
+			throw new \InvalidArgumentException('Invalid migration version: '.$version);
+		}
+		return ltrim($match[1], '0') ?: '0';
+	}
+
+	protected static function compare_versions($left, $right)
+	{
+		$left = (string) $left; $right = (string) $right;
+		return strlen($left) <=> strlen($right) ?: strcmp($left, $right);
+	}
+
+	/** Keep original history filenames, ordered by their decimal version. */
+	protected static function sort_migrations(array &$migrations)
+	{
+		usort($migrations, function ($left, $right)
+		{
+			return static::compare_versions(static::normalise_version($left), static::normalise_version($right))
+				?: strcmp($left, $right);
+		});
+	}
+
+	/** Component names are literal keys, including package-directory periods. */
+	protected static function config_versions($name, $type)
+	{
+		$config = \Config::get('migrations', array());
+		$versions = $config['version'][$type][$name] ?? array();
+		if ( ! is_array($versions)) return array();
+		static::sort_migrations($versions);
+		return $versions;
+	}
+
+	protected static function set_config_versions($name, $type, array $versions)
+	{
+		$config = \Config::get('migrations', array());
+		$history = $config['version'] ?? array();
+		$history[$type][$name] = $versions;
+		\Config::set('migrations.version', $history);
+	}
+
+	/** Tokenization finds named declarations without executing trusted source files. */
+	protected static function migration_declarations($source, $path)
+	{
+		try { $tokens = token_get_all($source, TOKEN_PARSE); }
+		catch (\ParseError $error) { throw new \FuelException('Invalid migration PHP: '.$path, 0, $error); }
+		$namespace = ''; $namespace_depth = 0; $depth = 0; $previous = null;
+		$declarations = array();
+		$ignored = array(T_WHITESPACE, T_COMMENT, T_DOC_COMMENT);
+		for ($i = 0, $count = count($tokens); $i < $count; $i++)
+		{
+			$token = $tokens[$i];
+			if (is_array($token) and in_array($token[0], $ignored, true)) continue;
+			if (is_array($token) and in_array($token[0], array(T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES), true)) { $depth++; $previous = $token[0]; continue; }
+			if ($token === '{') { $depth++; $previous = $token; continue; }
+			if ($token === '}')
+			{
+				$depth--;
+				if ($namespace_depth > $depth) { $namespace = ''; $namespace_depth = 0; }
+				$previous = $token; continue;
+			}
+			if (is_array($token) and $token[0] === T_NAMESPACE)
+			{
+				$namespace = '';
+				while (++$i < $count and $tokens[$i] !== ';' and $tokens[$i] !== '{')
+				{
+					if (is_array($tokens[$i]) and ! in_array($tokens[$i][0], $ignored, true)) $namespace .= $tokens[$i][1];
+				}
+				if ($tokens[$i] === '{') $depth++;
+				$namespace_depth = $depth;
+				$previous = T_NAMESPACE; continue;
+			}
+			if (is_array($token) and in_array($token[0], array(T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM), true)
+				and $previous !== T_DOUBLE_COLON and $previous !== T_NEW)
+			{
+				$j = $i + 1;
+				while ($j < $count and is_array($tokens[$j]) and in_array($tokens[$j][0], $ignored, true)) $j++;
+				if ($j < $count and is_array($tokens[$j]) and $tokens[$j][0] === T_STRING)
+				{
+					if ($depth !== $namespace_depth) throw new \FuelException('Migration declarations must be top-level: '.$path);
+					$name = ($namespace === '' ? '' : $namespace.'\\').$tokens[$j][1];
+					$identity = strtolower($name);
+					if (isset($declarations[$identity])) throw new \FuelException('Duplicate declaration in migration: '.$name);
+					$declarations[$identity] = $name;
+				}
+			}
+			$previous = is_array($token) ? $token[0] : $token;
+		}
+		return $declarations;
 	}
 
 	/**
@@ -692,100 +851,106 @@ class Migrate
 	 */
 	protected static function table_version_check()
 	{
-		// set connection
-		static::$connection === null or \DBUtil::set_connection(static::$connection);
-
-		// if table does not exist
-		if ( ! \DBUtil::table_exists(static::$table))
+		$previous_connection = \DBUtil::get_connection();
+		try
 		{
-			// create table
-			\DBUtil::create_table(static::$table, static::$table_definition, array('id'));
-		}
+			// set connection
+			\DBUtil::set_connection(static::$connection);
 
-		// check if a table upgrade is needed (introduction migration field)
-		elseif ( ! \DBUtil::field_exists(static::$table, array('migration')))
-		{
-			// get the current migration status
-			$current = \DB::select()->from(static::$table)->order_by('type', 'ASC')->order_by('name', 'ASC')->execute(static::$connection)->as_array();
-
-			// drop the existing table, and recreate it in the new layout
-			\DBUtil::drop_table(static::$table);
-			\DBUtil::create_table(static::$table, static::$table_definition, array('id'));
-
-			// check if we had a current migration status
-			if ( ! empty($current))
+			// if table does not exist
+			if ( ! \DBUtil::table_exists(static::$table))
 			{
-				// do we need to migrate from a v1.0 migration environment?
-				if (isset($current[0]['current']))
-				{
-					// convert the current result into a v1.1. migration environment structure
-					$current = array(0 => array('name' => 'default', 'type' => 'app', 'version' => $current[0]['current']));
-				}
-
-				// build a new config structure
-				$configs = array();
-
-				// convert the v1.1 structure to the v1.2 structure
-				foreach ($current as $migration)
-				{
-					// find the migrations for this entry
-					$migrations = static::find_migrations($migration['name'], $migration['type'], null, $migration['version']);
-
-					// array to keep track of the migrations already run
-					$config = array();
-
-					// add the individual migrations found
-					foreach ($migrations as $file)
-					{
-						$file = pathinfo($file['path']);
-
-						// add this migration to the table
-						\DB::insert(static::$table)->set(array(
-							'name' => $migration['name'],
-							'type' => $migration['type'],
-							'migration' => $file['filename'],
-						))->execute(static::$connection);
-
-						// and to the config
-						$config[] = $file['filename'];
-					}
-
-					// create a config entry for this name and type if needed
-					isset($configs[$migration['type']]) or $configs[$migration['type']] = array();
-					$configs[$migration['type']][$migration['name']] = $config;
-				}
-
-				// write the updated migrations config back
-				\Config::set('migrations.version', $configs);
-				\Config::save(\Fuel::$env.DS.'migrations', 'migrations');
+				// create table
+				\DBUtil::create_table(static::$table, static::$table_definition, array('id'));
 			}
 
-			// delete any old migration config file that may exist
-			is_file(APPPATH.'config'.DS.'migrations.php') and unlink(APPPATH.'config'.DS.'migrations.php');
-		}
+			// check if a table upgrade is needed (introduction migration field)
+			elseif ( ! \DBUtil::field_exists(static::$table, array('migration')))
+			{
+				// get the current migration status
+				$current = \DB::select()->from(static::$table)->order_by('type', 'ASC')->order_by('name', 'ASC')->execute(\DB::instance(static::$connection))->as_array();
 
-		// check if a table upgrade is needed (introduction primary key)
-		elseif ( ! \DBUtil::field_exists(static::$table, array('id')))
+				// drop the existing table, and recreate it in the new layout
+				\DBUtil::drop_table(static::$table);
+				\DBUtil::create_table(static::$table, static::$table_definition, array('id'));
+
+				// check if we had a current migration status
+				if ( ! empty($current))
+				{
+					// do we need to migrate from a v1.0 migration environment?
+					if (isset($current[0]['current']))
+					{
+						// convert the current result into a v1.1. migration environment structure
+						$current = array(0 => array('name' => 'default', 'type' => 'app', 'version' => $current[0]['current']));
+					}
+
+					// build a new config structure
+					$configs = array();
+
+					// convert the v1.1 structure to the v1.2 structure
+					foreach ($current as $migration)
+					{
+						// find the migrations for this entry
+						$migrations = static::find_migrations($migration['name'], $migration['type'], null, $migration['version']);
+
+						// array to keep track of the migrations already run
+						$config = array();
+
+						// add the individual migrations found
+						foreach ($migrations as $file)
+						{
+							$file = pathinfo($file['path']);
+
+							// add this migration to the table
+							\DB::insert(static::$table)->set(array(
+								'name' => $migration['name'],
+								'type' => $migration['type'],
+								'migration' => $file['filename'],
+							))->execute(\DB::instance(static::$connection));
+
+							// and to the config
+							$config[] = $file['filename'];
+						}
+
+						// create a config entry for this name and type if needed
+						isset($configs[$migration['type']]) or $configs[$migration['type']] = array();
+						$configs[$migration['type']][$migration['name']] = $config;
+					}
+
+					// write the updated migrations config back
+					\Config::set('migrations.version', $configs);
+					\Config::save(\Fuel::$env.DS.'migrations', 'migrations');
+				}
+
+				// delete any old migration config file that may exist
+				is_file(APPPATH.'config'.DS.'migrations.php') and unlink(APPPATH.'config'.DS.'migrations.php');
+			}
+
+			// check if a table upgrade is needed (introduction primary key)
+			elseif ( ! \DBUtil::field_exists(static::$table, array('id')))
+			{
+				// table for temporary storage
+				$tmptable = static::$table . '_'. \Str::random('alnum', 8);
+
+				// rename the migrations table
+				\DBUtil::rename_table(static::$table, $tmptable);
+
+				// create the new migrations table
+				\DBUtil::create_table(static::$table, static::$table_definition, array('id'));
+
+				// fill it using a select subquery
+				\DB::insert(static::$table, array('type', 'name', 'migration'))
+					->select(\DB::select('type', 'name', 'migration')->from($tmptable))
+					->execute(\DB::instance(static::$connection));
+
+				// drop the temporary table
+				\DBUtil::drop_table($tmptable);
+			}
+
+		}
+		finally
 		{
-			// table for temporary storage
-			$tmptable = static::$table . '_'. \Str::random('alnum', 8);
-
-			// rename the migrations table
-			\DBUtil::rename_table(static::$table, $tmptable);
-
-			// create the new migrations table
-			\DBUtil::create_table(static::$table, static::$table_definition, array('id'));
-
-			// fill it using a select subquery
-			\DB::insert(static::$table, array('type', 'name', 'migration'))
-				->select(\DB::select('type', 'name', 'migration')->from($tmptable))
-				->execute();
-
-			// drop the temporary table
-			\DBUtil::drop_table($tmptable);
+			\DBUtil::set_connection($previous_connection);
 		}
-
-		// set connection to default
-		static::$connection === null or \DBUtil::set_connection(null);
 	}
 }

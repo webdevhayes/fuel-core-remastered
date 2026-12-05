@@ -59,6 +59,10 @@ class Migrate
 	 */
 	public function __construct()
 	{
+		static::$default = true;
+		static::$rerun = false;
+		static::$executed = array();
+
 		// load config
 		\Config::load('migrations', true);
 
@@ -98,12 +102,10 @@ class Migrate
 		}
 
 		// cleanup the values found
-		array_map('trim', static::$modules);
-		array_map('strtolower', static::$modules);
+		static::$modules = array_map('strtolower', array_map('trim', static::$modules));
 		static::$modules = array_unique(static::$modules);
 
-		array_map('trim', static::$packages);
-		array_map('strtolower', static::$packages);
+		static::$packages = array_map('strtolower', array_map('trim', static::$packages));
 		static::$packages = array_unique(static::$packages);
 
 		// set the module and package count
@@ -156,6 +158,16 @@ class Migrate
 		if ( ! method_exists(get_called_class(), $name))
 		{
 			return static::help();
+		}
+
+		// Validate the complete selected set before the first component runs.
+		// Merely displaying the installed version list does not execute files.
+		if ( ! ($name === '_run' and \Cli::option('v', \Cli::option('version', '')) === true))
+		{
+			$components = static::$default ? array(array('name' => 'default', 'type' => 'app')) : array();
+			foreach (static::$packages as $package) $components[] = array('name' => $package, 'type' => 'package');
+			foreach (static::$modules as $module) $components[] = array('name' => $module, 'type' => 'module');
+			\Migrate::preflight($components);
 		}
 
 		do
@@ -234,7 +246,8 @@ class Migrate
 		{
 			\Cli::write('Currently installed migrations for '.$type.':'.$name.':', 'green');
 
-			foreach (\Config::get('migrations.version.'.$type.'.'.$name, array()) as $version)
+			$config = \Config::get('migrations', array());
+			foreach (($config['version'][$type][$name] ?? array()) as $version)
 			{
 				\Cli::write('- '.$version);
 			}

@@ -103,9 +103,9 @@ class Module
 		), true);
 
 		// load module routes if required
-		if (\Config::get('routing.module_routes', false) and $routes = Config::load($module.'::routes', 'routes'))
+		if (\Config::get('routing.module_routes', false) and $routes = Config::load($module.'::routes', false, true))
 		{
-			\Router::add($routes);
+			\Router::add_module_routes($module, $routes);
 		}
 
 		// mark the module as loaded
@@ -125,35 +125,7 @@ class Module
 		// unify the name
 		$module = ucfirst($module);
 
-		// we can only unload a loaded module
-		if (isset(static::$modules[$module]))
-		{
-			$path = static::$modules[$module];
-
-			if (is_file($path .= 'config/routes.php'))
-			{
-				// load and add the module routes
-				$module_routes = \Fuel::load($path);
-
-				$route_names = array();
-				foreach($module_routes as $name => $_route)
-				{
-					if ($name === '_root_')
-					{
-						$name = $module;
-					}
-					elseif (strpos($name, $module.'/') !== 0 and $name != $module and $name !== '_404_')
-					{
-						$name = $module.'/'.$name;
-					}
-
-					$route_names[] = $name;
-				};
-
-				// delete the defined module routes
-				\Router::delete($route_names);
-			}
-		}
+		\Router::remove_module_routes($module);
 
 		// delete this module
 		unset(static::$modules[$module]);

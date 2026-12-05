@@ -51,6 +51,12 @@ class DBUtil
 		static::$connection = $connection;
 	}
 
+	/** Return the selected connection name so scoped operations can restore it. */
+	public static function get_connection()
+	{
+		return static::$connection;
+	}
+
 	/**
 	 * Creates a database.  Will throw a Database_Exception if it cannot.
 	 *
