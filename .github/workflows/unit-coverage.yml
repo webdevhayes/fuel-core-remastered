@@ -1,0 +1,41 @@
+name: Fuel unit coverage
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  coverage:
+    if: github.actor == 'webdevhayes' && github.ref == 'refs/heads/1.9/develop'
+    runs-on: [self-hosted, linux, ARM64, fuel-ci]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check runtime
+        run: |
+          php -v
+          composer --version
+          php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+      - name: Run tests and coverage
+        env:
+          XDEBUG_MODE: coverage
+        run: |
+          set -o pipefail
+          mkdir -p coverage
+          php vendor/bin/phpunit -c phpunit.remaster.xml --coverage-text --coverage-clover coverage/clover.xml --log-junit coverage/junit.xml | tee coverage/summary.txt
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f coverage/summary.txt ]; then
+            cat coverage/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuel-coverage
+          path: coverage/
+          retention-days: 3
+          if-no-files-found: warn
