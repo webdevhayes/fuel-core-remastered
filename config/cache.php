@@ -37,6 +37,7 @@ return array(
 	 * -------------------------------------------------------------------------
 	 */
 
+	// null, zero and negative durations do not expire; false on set() uses this default.
 	'expiration' => null,
 
 	/**
@@ -124,6 +125,9 @@ return array(
 	 */
 
 	'redis' => array(
+		// v2 namespace. Drain old workers; a fresh ID also makes rollback safe.
+		'cache_id' => 'fuel',
+
 		/**
 		 * ---------------------------------------------------------------------
 		 *  Database Name

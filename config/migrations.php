@@ -56,6 +56,10 @@ return array(
 	 *
 	 */
 
+	// Optional preferred PHP namespace per component. Existing Fuel\Migrations
+	// classes remain a fallback; database history keys never include namespaces.
+	'namespaces' => array('app' => array(), 'module' => array(), 'package' => array()),
+
 	'folder' => 'migrations/',
 
 	/**

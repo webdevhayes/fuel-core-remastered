@@ -45,6 +45,13 @@ abstract class Cache_Storage_Driver
 	protected $created = null;
 
 	/**
+	 * Per-write identity and the exact dependency identities observed at write.
+	 * Unlike created, these do not lose updates within the same second.
+	 */
+	protected $version = null;
+	protected $dependency_versions = null;
+
+	/**
 	 * @var  int  timestamp when this cache will expire
 	 */
 	protected $expiration = null;
@@ -109,14 +116,99 @@ abstract class Cache_Storage_Driver
 	abstract public function delete_all($section);
 
 	/**
-	 * Should check all dependencies against the creation timestamp.
-	 * This is static to make it possible in the future to check dependencies from other storages then the current one,
-	 * though I don't have a clue yet how to make that possible.
+	 * Check direct cache dependencies against their exact write identities.
+	 * Dependencies refer to cache identifiers in the same configured backend.
 	 *
 	 * @param  array  $dependencies
 	 * @return bool   either true or false on any failure
 	 */
-	abstract public function check_dependencies(array $dependencies);
+	public function check_dependencies(array $dependencies)
+	{
+		// Legacy payloads with dependencies have no identity snapshot. Expire
+		// them once instead of preserving the old timestamp-only ambiguity.
+		if ($dependencies and ! is_array($this->dependency_versions))
+		{
+			return false;
+		}
+
+		foreach ($dependencies as $id)
+		{
+			$expected = $this->dependency_versions[$id] ?? null;
+			if ($expected === null or $this->_dependency_version($id) !== $expected)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Read identity without deserializing user data or recursively following cycles. */
+	protected function _dependency_version($identifier)
+	{
+		$dependency = clone $this;
+		$dependency->identifier = $identifier;
+		if ( ! $dependency->_get()
+			or ($dependency->expiration !== null and $dependency->expiration <= 0))
+		{
+			return null;
+		}
+		return $dependency->version;
+	}
+
+	/** Payload metadata is shared by the built-in storage drivers. */
+	protected function _properties()
+	{
+		return array(
+			'created' => $this->created,
+			'expiration' => $this->expiration,
+			'dependencies' => $this->dependencies,
+			'content_handler' => $this->content_handler,
+			'version' => $this->version,
+			'dependency_versions' => $this->dependency_versions,
+		);
+	}
+
+	/** Load both current and legacy payloads without retaining prior handler state. */
+	protected function _load_properties(array $props)
+	{
+		foreach (array('created', 'expiration', 'dependencies', 'content_handler') as $key)
+		{
+			if ( ! array_key_exists($key, $props))
+			{
+				throw new \UnexpectedValueException('Cache properties retrieval failed');
+			}
+		}
+		if ( ! is_int($props['created']) or ! is_array($props['dependencies'])
+			or ($props['expiration'] !== null and ! is_int($props['expiration']))
+			or ($props['content_handler'] !== null and ! is_string($props['content_handler'])))
+		{
+			throw new \UnexpectedValueException('Cache properties have invalid types');
+		}
+		foreach ($props['dependencies'] as $dependency)
+		{
+			if ( ! is_string($dependency))
+			{
+				throw new \UnexpectedValueException('Cache dependencies have invalid types');
+			}
+		}
+		$version = $props['version'] ?? null;
+		if ($version !== null and ( ! is_string($version) or preg_match('/^[a-f0-9]{32}$/D', $version) !== 1))
+		{
+			throw new \UnexpectedValueException('Cache identity is invalid');
+		}
+		$versions = $props['dependency_versions'] ?? null;
+		if ($versions !== null and ! is_array($versions))
+		{
+			throw new \UnexpectedValueException('Cache dependency identities are invalid');
+		}
+		$this->created = $props['created'];
+		$this->expiration = $props['expiration'] === null ? null : $props['expiration'] - time();
+		$this->dependencies = $props['dependencies'];
+		$this->content_handler = $props['content_handler'];
+		$this->handler_object = null;
+		$this->version = $version;
+		$this->dependency_versions = $versions;
+	}
 
 	/**
 	 * Default constructor, any extension should either load this first or act similar
@@ -218,6 +310,8 @@ abstract class Cache_Storage_Driver
 	{
 		$this->contents			= null;
 		$this->created			= null;
+		$this->version = null;
+		$this->dependency_versions = null;
 		$this->expiration		= null;
 		$this->dependencies		= array();
 		$this->content_handler	= null;
@@ -229,50 +323,93 @@ abstract class Cache_Storage_Driver
 	 * is being done by the _set() method which needs to be extended.
 	 *
 	 * @param  mixed  $contents      The content to be cached
-	 * @param  bool   $expiration    The time in seconds until the cache will expire, =< 0 or null means no expiration
+	 * @param  int|float|string|false|null  $expiration    The time in seconds until the cache will expire, =< 0 or null means no expiration
 	 * @param  array  $dependencies  array of names on which this cache depends for
 	 */
 	final public function set($contents = null, $expiration = false, $dependencies = array())
 	{
-		$contents = \Fuel::value($contents);
-		// save the current expiration
+		// Restore the configured duration even if serialization/storage fails.
 		$current_expiration = $this->expiration;
-
-		// Use either the given value or the class property
-		if ( ! is_null($contents))
+		try
 		{
-			$this->set_contents($contents);
-		}
-		$this->expiration	= ($expiration !== false) ? $expiration : $this->expiration;
-		$this->dependencies	= ( ! empty($dependencies)) ? $dependencies : $this->dependencies;
+			$duration = $expiration !== false ? $expiration : $current_expiration;
+			$this->_expiration_timestamp($duration, time());
 
-		$this->created = time();
-
-		// Create expiration timestamp when other then null
-		if ( ! is_null($this->expiration))
-		{
-			if ( ! is_numeric($this->expiration))
+			$this->dependencies = ! empty($dependencies) ? $dependencies : $this->dependencies;
+			$this->dependencies = is_array($this->dependencies) ? $this->dependencies : array($this->dependencies);
+			$this->dependency_versions = array();
+			foreach ($this->dependencies as $key => $id)
 			{
-				throw new \InvalidArgumentException('Expiration must be a valid number.');
+				$id = $this->stringify_identifier($id);
+				$this->dependencies[$key] = $id;
+				$this->dependency_versions[$id] = $this->_dependency_version($id);
 			}
-			$this->expiration = $this->created + intval($this->expiration);
-		}
 
-		// Convert dependency identifiers to string when set
-		$this->dependencies = ( ! is_array($this->dependencies)) ? array($this->dependencies) : $this->dependencies;
-		if ( ! empty( $this->dependencies ) )
-		{
-			foreach($this->dependencies as $key => $id)
+			$contents = \Fuel::value($contents);
+			if ($contents !== null)
 			{
-				$this->dependencies[$key] = $this->stringify_identifier($id);
+				$this->set_contents($contents);
+			}
+			$this->created = time();
+			$this->version = bin2hex(random_bytes(16));
+			// Preserve the documented legacy contract: null, zero and negative
+			// durations mean no expiry. Positive fractional values round up.
+			$this->expiration = $this->_expiration_timestamp($duration, $this->created);
+			if ($this->_set() === false)
+			{
+				throw new \FuelException('Cache storage failed to write the value.');
 			}
 		}
+		finally
+		{
+			$this->expiration = $current_expiration;
+		}
+	}
 
-		// Turn everything over to the storage specific method
-		$this->_set();
-
-		// restore the expiration
-		$this->expiration = $current_expiration;
+	/** Normalize durations without losing precision through a float conversion. */
+	protected function _expiration_timestamp($duration, $created)
+	{
+		if ($duration === null)
+		{
+			return null;
+		}
+		if (is_int($duration))
+		{
+			if ($duration <= 0) return null;
+		}
+		elseif (is_string($duration) and preg_match('/^([+-]?)([0-9]+)$/D', trim($duration), $parts))
+		{
+			$digits = ltrim($parts[2], '0');
+			if ($parts[1] === '-' or $digits === '') return null;
+			$maximum = (string) (PHP_INT_MAX - $created);
+			if (strlen($digits) > strlen($maximum)
+				or (strlen($digits) === strlen($maximum) and strcmp($digits, $maximum) > 0))
+			{
+				throw new \InvalidArgumentException('Expiration exceeds the supported timestamp range.');
+			}
+			$duration = (int) $digits;
+		}
+		else
+		{
+			if ( ! is_numeric($duration) or ! is_finite((float) $duration))
+			{
+				throw new \InvalidArgumentException('Expiration must be a finite number.');
+			}
+			if ((float) $duration <= 0) return null;
+			$rounded = ceil((float) $duration);
+			// Fractional/scientific input outside exact IEEE-754 integer precision
+			// is ambiguous. Large exact integers must use int or decimal strings.
+			if ($rounded > 9007199254740991 or $rounded > PHP_INT_MAX - $created)
+			{
+				throw new \InvalidArgumentException('Expiration exceeds the exact supported numeric range.');
+			}
+			$duration = (int) $rounded;
+		}
+		if ($duration > PHP_INT_MAX - $created)
+		{
+			throw new \InvalidArgumentException('Expiration exceeds the supported timestamp range.');
+		}
+		return $created + $duration;
 	}
 
 	/**
@@ -293,7 +430,7 @@ abstract class Cache_Storage_Driver
 
 		if ($use_expiration)
 		{
-			if ( ! is_null($this->expiration) and $this->expiration < 0)
+			if ( ! is_null($this->expiration) and $this->expiration <= 0)
 			{
 				$this->_delete_expired();
 				throw new \CacheExpiredException('expired');

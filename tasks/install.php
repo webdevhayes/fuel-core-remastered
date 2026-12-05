@@ -15,8 +15,8 @@ namespace Fuel\Tasks;
 /**
  * Install task
  *
- * Run this task to set default write permissions and environment stuff
- * for your app. This could be expanded in app/tasks for application specific stuff.
+ * Prepare required application directories without changing deployment-owned
+ * permissions. This can be extended in app/tasks for application-specific setup.
  *
  * @package		Fuel
  * @version		1.0
@@ -25,20 +25,45 @@ namespace Fuel\Tasks;
 
 class Install
 {
+	/** Required directories mapped to whether installation needs write access. */
+	protected static function required_paths()
+	{
+		return array(
+			APPPATH.'cache' => true,
+			APPPATH.'logs' => true,
+			APPPATH.'tmp' => true,
+			APPPATH.'config' => false,
+		);
+	}
+
 	public static function run()
 	{
-		$writable_paths = array(APPPATH.'cache', APPPATH.'logs', APPPATH.'tmp', APPPATH.'config');
-
-		foreach ($writable_paths as $path)
+		foreach (static::required_paths() as $path => $write_required)
 		{
-			if (@chmod($path, 0777))
+			$created = false;
+			clearstatcache(true, $path);
+			if ( ! is_dir($path))
 			{
-				\Cli::write("\t".'Made writable: '.$path, 'green');
+				if (file_exists($path) or is_link($path))
+				{
+					throw new \FuelException('Cannot prepare application path '.$path.': it is not a directory. Check the deployment layout; existing files and links are not replaced.');
+				}
+				// Respect umask and existing parent ownership/ACLs. Never recurse
+				// into arbitrary ancestors or chmod a configured deployment path.
+				$created = @mkdir($path, 0750);
+				clearstatcache(true, $path);
+				if ( ! $created and ! is_dir($path))
+				{
+					throw new \FuelException('Cannot create application directory '.$path.'. Ensure its parent exists and check owner/group permissions for the CLI user.');
+				}
 			}
-			else
+
+			if ( ! is_readable($path) or ($write_required and ! is_writable($path)) or (PHP_OS_FAMILY !== 'Windows' and ! is_executable($path)))
 			{
-				\Cli::write("\t".'Failed to make writable: '.$path, 'red');
+				$access = $write_required ? 'read, write and traverse' : 'read and traverse';
+				throw new \FuelException('Application directory '.$path.' requires '.$access.' access for the CLI user. Check owner/group permissions explicitly and provide the required access for the PHP worker user too; existing modes have not been changed.');
 			}
+			\Cli::write("\t".'Ready: '.$path.($created ? ' (created with mode 0750, subject to umask)' : ' (existing permissions preserved)'), 'green');
 		}
 	}
 }

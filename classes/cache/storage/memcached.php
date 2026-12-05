@@ -98,19 +98,7 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	 */
 	public function check_dependencies(array $dependencies)
 	{
-		foreach($dependencies as $dep)
-		{
-			// Read in the dependency's current generation, including its expiration.
-			$dependency = clone $this;
-			$dependency->identifier = $dep;
-			if ( ! $dependency->_get() or $dependency->created > $this->created
-				or ($dependency->expiration !== null and $dependency->expiration < 0))
-			{
-				return false;
-			}
-		}
-
-		return true;
+		return parent::check_dependencies($dependencies);
 	}
 
 	/**
@@ -199,13 +187,8 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 	 */
 	protected function prep_contents()
 	{
-		$properties = array(
-			'created'          => $this->created,
-			'expiration'       => $this->expiration,
-			'dependencies'     => $this->dependencies,
-			'content_handler'  => $this->content_handler,
-		);
-		$properties = '{{'.static::PROPS_TAG.'}}'.json_encode($properties).'{{/'.static::PROPS_TAG.'}}';
+		$properties = $this->_properties();
+		$properties = '{{'.static::PROPS_TAG.'}}'.json_encode($properties, JSON_THROW_ON_ERROR).'{{/'.static::PROPS_TAG.'}}';
 
 		return $properties.$this->contents;
 	}
@@ -232,16 +215,12 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 		$this->contents = substr($payload, $properties_end + strlen('{{/'.static::PROPS_TAG.'}}'));
 		$props = substr(substr($payload, 0, $properties_end), strlen('{{'.static::PROPS_TAG.'}}'));
 		$props = json_decode($props, true);
-		if ($props === NULL)
+		if ( ! is_array($props))
 		{
 			throw new \UnexpectedValueException('Cache properties retrieval failed');
 		}
 
-		$this->created          = $props['created'];
-		$this->expiration       = is_null($props['expiration']) ? null : (int) ($props['expiration'] - time());
-		$this->dependencies     = $props['dependencies'];
-		$this->content_handler  = $props['content_handler'];
-		$this->handler_object  = null;
+		$this->_load_properties($props);
 	}
 
 	/**
@@ -262,7 +241,12 @@ class Cache_Storage_Memcached extends \Cache_Storage_Driver
 		$expiration = !is_null($this->expiration) ? $this->expiration - time() : 0;
 
 		// if expiration value is less than 30 days, use relative value, otherwise use unix timestamp:
-		$expiration = $expiration <= 2592000 ? (int) $expiration : (int) $this->expiration;
+		if ($this->expiration !== null and $this->expiration > 4294967295)
+		{
+			throw new \InvalidArgumentException('Memcached expiration exceeds its unsigned 32-bit timestamp range.');
+		}
+		$expiration = $this->expiration === null ? 0
+			: ($expiration <= 2592000 ? max(1, (int) $expiration) : (int) $this->expiration);
 
 		// write it to the memcached server
 		if (static::$memcached->set($key, $payload, $expiration) === false)

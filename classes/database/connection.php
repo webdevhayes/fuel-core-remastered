@@ -53,10 +53,23 @@ abstract class Database_Connection
 			$name = \Config::get('db.active');
 		}
 
-		if ( ! $writable and ($readonly = \Config::get('db.'.$name.'.readonly', false)))
+		// Replica selection is a routing decision, not a transaction boundary.
+		// A transaction (or an opt-in read-after-write pin) always wins.
+		$pinned = isset(static::$instances[$name]) && static::$instances[$name]->read_consistency_pinned();
+		$readonly = isset(static::$instances[$name])
+			? static::$instances[$name]->_config['readonly']
+			: ($config['readonly'] ?? \Config::get('db.'.$name.'.readonly', false));
+		if ( ! $writable and ! $pinned and $readonly)
 		{
+			if ( ! is_array($readonly) or count(array_filter($readonly, static function ($value) { return is_string($value) and $value !== ''; })) !== count($readonly))
+			{
+				throw new \InvalidArgumentException('Database readonly must be an array of connection names.');
+			}
 			! isset(static::$_readonly[$name]) and static::$_readonly[$name] = \Arr::get($readonly, array_rand($readonly));
 			$name = static::$_readonly[$name];
+			// A caller-supplied primary configuration must never be reused for
+			// a replica name: fetch the replica's own credentials/configuration.
+			$config = null;
 		}
 
 		if ( ! isset(static::$instances[$name]))
@@ -74,6 +87,19 @@ abstract class Database_Connection
 
 			// Set the driver class name
 			$driver = '\\Database_' . ucfirst($config['type']) . '_Connection';
+			// PDO transport still needs the correct engine's schema and builders.
+			if (strtolower($config['type']) === 'pdo')
+			{
+				$engine = strtolower(strstr($config['connection']['dsn'] ?? '', ':', true) ?: '');
+				if ($engine === 'sqlite')
+				{
+					$driver = '\\Database_SQLite_Connection';
+				}
+				elseif ($engine === 'pgsql')
+				{
+					$driver = '\\Database_PostgreSQL_Connection';
+				}
+			}
 
 			// Create the database connection instance
 			static::$instances[$name] = new $driver($name, $config);
@@ -109,6 +135,9 @@ abstract class Database_Connection
 	 * Should be modified AFTER a driver has changed the level successfully
 	 */
 	protected $_transaction_depth = 0;
+
+	/** @var bool A successful mutation occurred in this unit of work. */
+	protected $_read_after_write = false;
 
 	/**
 	 * @var  resource  Raw server connection
@@ -156,8 +185,14 @@ abstract class Database_Connection
 			'enable_cache' => true,
 			'profiling'    => false,
 			'readonly'     => false,
+			'read_after_write' => false,
 			'command'      => '',
 		), $config);
+
+		if ( ! in_array($this->_config['read_after_write'], array(false, 'sticky'), true))
+		{
+			throw new \InvalidArgumentException('Database read_after_write must be false or "sticky".');
+		}
 
 		// Set up a generic schema processor if needed
 		if ( ! $this->_schema)
@@ -898,6 +933,38 @@ abstract class Database_Connection
 	}
 
 	/**
+	 * Whether automatically routed reads must use this primary connection.
+	 * Application query caches are bypassed while the connection is pinned.
+	 */
+	public function read_consistency_pinned()
+	{
+		return $this->in_transaction() or $this->_read_after_write;
+	}
+
+	/**
+	 * Begin another request/job's consistency scope. Never reset an active
+	 * transaction; commit or roll it back explicitly first.
+	 */
+	public function reset_read_consistency()
+	{
+		if ($this->in_transaction())
+		{
+			throw new \LogicException('Cannot reset read consistency during a transaction.');
+		}
+		$this->_read_after_write = false;
+		unset(static::$_readonly[$this->_instance]);
+	}
+
+	/** Mark only successful driver operations, including explicit/raw queries. */
+	protected function record_write($type)
+	{
+		if ($type !== \DB::SELECT and ($this->_config['read_after_write'] ?? false) === 'sticky')
+		{
+			$this->_read_after_write = true;
+		}
+	}
+
+	/**
 	 * Begins a nested transaction on instance
 	 *
 	 *     $db->start_transaction();
@@ -954,8 +1021,9 @@ abstract class Database_Connection
 		}
 		else
 		{
-			$this->_in_transaction = false;
 			$result = $this->driver_commit();
+			// A failed/throwing commit must not release the primary pin.
+			$result and $this->_in_transaction = false;
 		}
 
 		$result and $this->_transaction_depth --;

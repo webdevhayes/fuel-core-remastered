@@ -202,6 +202,27 @@ abstract class Session_Driver
 	// --------------------------------------------------------------------
 
 	/**
+	 * Stable CSRF binding for the current session family. Kept in the existing
+	 * serialized payload so database sessions need no schema migration. A
+	 * deterministic legacy-session seed makes simultaneous first reads agree.
+	 * The binding is not a token: Security signs it with the application key.
+	 */
+	public function csrf_binding()
+	{
+		if (empty($this->keys['session_id']))
+		{
+			return false;
+		}
+		if ( ! isset($this->data['__fuel_csrf_binding']) or
+			! is_string($this->data['__fuel_csrf_binding']) or
+			! preg_match('/\\A[0-9a-f]{64}\\z/D', $this->data['__fuel_csrf_binding']))
+		{
+			$this->data['__fuel_csrf_binding'] = hash('sha256', 'FuelPHP-CSRF-session'."\0".$this->keys['session_id']);
+		}
+		return $this->data['__fuel_csrf_binding'];
+	}
+
+	/**
 	 * force a session_id rotation
 	 *
 	 * @param	bool	$force	if true, force a session id rotation
@@ -215,6 +236,14 @@ abstract class Session_Driver
 			// existing session. need to rotate the session id?
 			if ($force or ($this->config['rotation_time'] and $this->keys['created'] + $this->config['rotation_time'] <= $this->time->get_timestamp()))
 			{
+				if (\Config::get('security.csrf_mode', 'legacy') === 'session')
+				{
+					// Routine rotation preserves other tabs. Explicit rotation marks an
+					// authentication boundary and invalidates previously issued tokens.
+					$this->csrf_binding();
+					$force and $this->data['__fuel_csrf_binding'] = bin2hex(random_bytes(32));
+				}
+
 				// generate a new session id, and update the create timestamp
 				$this->keys['previous_id']	= $this->keys['session_id'];
 				$this->keys['session_id']	= $this->_new_session_id();
@@ -671,25 +700,44 @@ abstract class Session_Driver
 	 */
 	 protected function _get_cookie()
 	 {
-		// was the cookie value posted?
-		$cookie = \Input::post($this->config['post_cookie_name'], false);
-
-		// if not found, fetch the regular cookie
-		if ($cookie === false)
+		if (\Config::get('security.csrf_mode', 'legacy') === 'session')
 		{
+			// URL/body session identifiers allow session fixation. Session CSRF is
+			// cookie-only and rejects unprotected serialized cookie input before
+			// decoding it. This does not change legacy-mode transport behavior.
+			if ( ! $this->config['encrypt_cookie'])
+			{
+				throw new \Session_Exception('Session CSRF requires encrypted session cookies.');
+			}
 			$cookie = \Cookie::get($this->config['cookie_name'], false);
+			if ($cookie !== false and ( ! is_string($cookie) or $cookie === '' or strlen($cookie) > 4096))
+			{
+				return false;
+			}
 		}
-
-		// if not found, was a session-id present in the HTTP header?
-		if ($cookie === false)
+		else
 		{
-			$cookie = \Input::headers($this->config['http_header_name'], false);
-		}
+			// was the cookie value posted?
+			$cookie = \Input::post($this->config['post_cookie_name'], false);
 
-		// if not found, check the URL for a cookie
-		if ($cookie === false)
-		{
-			$cookie = \Input::get($this->config['cookie_name'], false);
+			// if not found, fetch the regular cookie
+			if ($cookie === false)
+			{
+				$cookie = \Cookie::get($this->config['cookie_name'], false);
+			}
+
+			// if not found, was a session-id present in the HTTP header?
+			if ($cookie === false)
+			{
+				$cookie = \Input::headers($this->config['http_header_name'], false);
+			}
+
+			// if not found, check the URL for a cookie
+			if ($cookie === false)
+			{
+				$cookie = \Input::get($this->config['cookie_name'], false);
+			}
+
 		}
 
 		if ($cookie !== false)

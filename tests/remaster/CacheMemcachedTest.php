@@ -418,6 +418,37 @@ final class CacheMemcachedTest extends TestCase
 		self::assertLessThanOrEqual(250, strlen($cache->generation_key(str_repeat('long', 100))));
 	}
 
+	public function testSameSecondDependencyWritesAndRecreationExpireDependents(): void
+	{
+		foreach (array('replace', 'delete', 'section') as $operation)
+		{
+			$source = $this->cache('source.one'); $report = $this->cache('report');
+			$source->set('same'); $report->set('derived', null, array('source.one'));
+			self::assertSame('derived', $report->get());
+			if ($operation === 'delete') $source->delete();
+			if ($operation === 'section') $source->delete_all('source');
+			$source->set('same');
+			self::assertSame(1700000000, $source->get_created());
+			self::assertSame(1700000000, $report->get_created());
+			$this->assertMissing($report);
+		}
+	}
+
+	public function testNonpositiveDurationsDoNotExpire(): void
+	{
+		foreach (array(null, 0, -1, -60) as $ttl)
+		{
+			$cache = $this->cache('nonpositive'); $cache->set('value', $ttl);
+			self::assertSame('value', $cache->get()); self::assertNull($cache->get_expiration());
+		}
+	}
+
+	public function testExpirationBeyondBackendTimestampRangeFailsExplicitly(): void
+	{
+		$this->expectException(\InvalidArgumentException::class);
+		$this->cache('too-long')->set('value', 4294967296);
+	}
+
 	private function cache(string $identifier, ?string $namespace = null): CacheMemcachedProbe
 	{
 		$config = $this->configuration;
@@ -484,6 +515,7 @@ final class CacheMemcachedProbe extends \Fuel\Core\Cache_Storage_Memcached
 	public function generation_key(?string $section): string { return $this->_generation_key($section); }
 	public function value_key(): string { return $this->_get_key(); }
 	public function namespace_id(): string { return $this->config['cache_id']; }
+	protected function _set() { $this->created = 1700000000; return parent::_set(); }
 }
 
 /** Forward all real operations; callbacks let tests schedule overlapping calls. */

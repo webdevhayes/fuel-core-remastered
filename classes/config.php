@@ -66,10 +66,10 @@ class Config
 				if ( ! $reload and
 					array_key_exists($file, static::$loaded_files))
 				{
-					if ($group !== false and $name !== null and isset(static::$items[$name]))
+					if ($group !== false and $name !== null and ($cached_config = \Arr::get(static::$items, $name)) !== null)
 					{
 						// fetch the cached config
-						$config = static::$items[$name];
+						$config = $cached_config;
 					}
 					else
 					{
@@ -167,27 +167,21 @@ class Config
 			// or in a named config
 			else
 			{
-				if ( ! isset(static::$items[$name]) or $reload)
-				{
-					static::$items[$name] = array();
-				}
+				// A dotted group is a path, not an additional literal top-level
+				// key. Creating both would let an empty literal shadow the data.
+				$current = $reload ? array() : \Arr::get(static::$items, $name, array());
+				$current === null and $current = array();
 
 				if ($overwrite)
 				{
-					\Arr::set(static::$items, $name, array_merge(\Arr::get(static::$items, $name, array()), $config));
+					\Arr::set(static::$items, $name, array_merge($current, $config));
 				}
 				else
 				{
-					\Arr::set(static::$items, $name, \Arr::merge(\Arr::get(static::$items, $name, array()), $config));
+					\Arr::set(static::$items, $name, \Arr::merge($current, $config));
 				}
 
-				foreach (static::$itemcache as $key => $value)
-				{
-					if (strpos($key, $name) === 0)
-					{
-						unset(static::$itemcache[$key]);
-					}
-				}
+				static::invalidate_cache($name);
 			}
 		}
 
@@ -279,8 +273,12 @@ class Config
 	 */
 	public static function set($item, $value)
 	{
-		strpos($item, '.') === false or static::$itemcache[$item] = $value;
 		\Arr::set(static::$items, $item, $value);
+		if (is_array($item))
+		{
+			foreach (array_keys($item) as $key) static::invalidate_cache($key);
+		}
+		else static::invalidate_cache($item);
 	}
 
 	/**
@@ -291,10 +289,31 @@ class Config
 	 */
 	public static function delete($item)
 	{
-		if (isset(static::$itemcache[$item]))
+		$result = \Arr::delete(static::$items, $item);
+		if (is_array($item))
 		{
-			unset(static::$itemcache[$item]);
+			foreach ($item as $key) static::invalidate_cache($key);
 		}
-		return \Arr::delete(static::$items, $item);
+		elseif ($item !== null) static::invalidate_cache($item);
+		return $result;
+	}
+
+	/** Invalidate changed paths, cached descendants and cached parent arrays. */
+	protected static function invalidate_cache($item)
+	{
+		if ($item === null)
+		{
+			static::$itemcache = array();
+			return;
+		}
+		$item = (string) $item;
+		foreach (static::$itemcache as $key => $value)
+		{
+			$key = (string) $key;
+			if ($key === $item or str_starts_with($key, $item.'.') or str_starts_with($item, $key.'.'))
+			{
+				unset(static::$itemcache[$key]);
+			}
+		}
 	}
 }

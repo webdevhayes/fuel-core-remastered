@@ -57,35 +57,7 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 	 */
 	public function check_dependencies(array $dependencies)
 	{
-		foreach($dependencies as $dep)
-		{
-			// get the section name and identifier
-			$sections = explode('.', $dep);
-			if (count($sections) > 1)
-			{
-				$identifier = array_pop($sections);
-				$sections = '.'.implode('.', $sections);
-
-			}
-			else
-			{
-				$identifier = $dep;
-				$sections = '';
-			}
-
-			// get the cache index
-			$index = xcache_get($this->config['cache_id'].$sections);
-
-			// get the key from the index
-			$key = isset($index[$identifier][0]) ? $index[$identifier] : false;
-
-			// key found and newer?
-			if ($key === false or $key[1] > $this->created)
-			{
-				return false;
-			}
-		}
-		return true;
+		return parent::check_dependencies($dependencies);
 	}
 
 	/**
@@ -147,12 +119,7 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 	 */
 	protected function prep_contents()
 	{
-		$properties = array(
-			'created'          => $this->created,
-			'expiration'       => $this->expiration,
-			'dependencies'     => $this->dependencies,
-			'content_handler'  => $this->content_handler,
-		);
+		$properties = $this->_properties();
 		$properties = '{{'.static::PROPS_TAG.'}}'.json_encode($properties).'{{/'.static::PROPS_TAG.'}}';
 
 		return $properties.$this->contents;
@@ -166,6 +133,11 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 	 */
 	protected function unprep_contents($payload)
 	{
+		if ( ! is_string($payload))
+		{
+			throw new \UnexpectedValueException('Cache has bad formatting');
+		}
+
 		$properties_end = strpos($payload, '{{/'.static::PROPS_TAG.'}}');
 		if ($properties_end === FALSE)
 		{
@@ -175,15 +147,12 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 		$this->contents = substr($payload, $properties_end + strlen('{{/'.static::PROPS_TAG.'}}'));
 		$props = substr(substr($payload, 0, $properties_end), strlen('{{'.static::PROPS_TAG.'}}'));
 		$props = json_decode($props, true);
-		if ($props === NULL)
+		if ( ! is_array($props))
 		{
 			throw new \UnexpectedValueException('Cache properties retrieval failed');
 		}
 
-		$this->created          = $props['created'];
-		$this->expiration       = is_null($props['expiration']) ? null : (int) ($props['expiration'] - time());
-		$this->dependencies     = $props['dependencies'];
-		$this->content_handler  = $props['content_handler'];
+		$this->_load_properties($props);
 	}
 
 	/**

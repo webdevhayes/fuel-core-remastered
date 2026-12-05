@@ -14,286 +14,158 @@ namespace Fuel\Core;
 
 class Cache_Storage_Redis extends \Cache_Storage_Driver
 {
-	/**
-	 * @const  string  Tag used for opening & closing cache properties
-	 */
 	const PROPS_TAG = 'Fuel_Cache_Properties';
+	const KEY_VERSION = 'fuel:v2:';
 
-	/**
-	 * @var  array  driver specific configuration
-	 */
 	protected $config = array();
 
-	/*
-	 * @var  Redis  storage for the redis object
-	 */
-	protected static $redis = false;
-
-	// ---------------------------------------------------------------------
+	/** Connections are selected per configured database, never by first use. */
+	protected $connection;
+	protected $_read_key = null;
+	protected $_read_payload = null;
 
 	public function __construct($identifier, $config)
 	{
 		parent::__construct($identifier, $config);
-
-		$this->config = isset($config['redis']) ? $config['redis'] : array();
-
-		// make sure we have a redis id
-		$this->config['cache_id'] = $this->_validate_config('cache_id', isset($this->config['cache_id'])
-			? $this->config['cache_id'] : 'fuel');
-
-		// check for an expiration override
-		$this->expiration = $this->_validate_config('expiration', isset($this->config['expiration'])
-			? $this->config['expiration'] : $this->expiration);
-
-		// make sure we have a redis database configured
-		$this->config['database'] = $this->_validate_config('database', isset($this->config['database'])
-			? $this->config['database'] : 'default');
-
-		if (static::$redis === false)
+		$this->config = $config['redis'] ?? array();
+		foreach (array('cache_id' => 'fuel', 'database' => 'default') as $key => $default)
 		{
-			// get the redis database instance
-			try
-			{
-				static::$redis = \Redis_Db::instance($this->config['database']);
-			}
-			catch (\Exception $e)
-			{
-				throw new \FuelException('Can not connect to the Redis engine. The error message says "'.$e->getMessage().'".');
-			}
-
-			// get the redis version
-			preg_match('/redis_version:(.*?)\n/', static::$redis->info(), $info);
-			if (version_compare(trim($info[1]), '1.2') < 0)
-			{
-				throw new \FuelException('Version 1.2 or higher of the Redis NoSQL engine is required to use the redis cache driver.');
-			}
+			$value = $this->config[$key] ?? $default;
+			$this->config[$key] = is_string($value) && $value !== '' ? $value : $default;
 		}
+		if (array_key_exists('expiration', $this->config))
+		{
+			$this->expiration = $this->config['expiration'];
+		}
+		$this->connection = \Redis_Db::instance($this->config['database']);
 	}
 
-	// ---------------------------------------------------------------------
-
-	/**
-	 * Check if other caches or files have been changed since cache creation
-	 *
-	 * @param   array
-	 * @return  bool
-	 */
-	public function check_dependencies(array $dependencies)
-	{
-		foreach($dependencies as $dep)
-		{
-			// get the section name and identifier
-			$sections = explode('.', $dep);
-			if (count($sections) > 1)
-			{
-				$identifier = array_pop($sections);
-				$sections = '.'.implode('.', $sections);
-
-			}
-			else
-			{
-				$identifier = $dep;
-				$sections = '';
-			}
-
-			// get the cache index
-			$index = static::$redis->get($this->config['cache_id'].':index:'.$sections);
-			is_null($index) or $index = $this->_unserialize($index);
-
-			// get the key from the index
-			$key = isset($index[$identifier][0]) ? $index[$identifier] : false;
-
-			// key found and newer?
-			if ($key === false or $key[1] > $this->created)
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	/**
-	 * Delete Cache
-	 */
+	/** Delete the current item; explicit deletion is independent of earlier reads. */
 	public function delete()
 	{
-		// get the key for the cache identifier
-		$key = $this->_get_key(true);
+		$generations = $this->_get_generations();
+		$keys = array_merge(array_keys($generations), array($this->_key_from_generations($generations)));
+		$this->_eval(<<<'LUA'
+for i = 1, #KEYS - 1 do
+    if redis.call('GET', KEYS[i]) ~= ARGV[i] then return 0 end
+end
+return redis.call('DEL', KEYS[#KEYS])
+LUA
+		, $keys, array_values($generations));
+		$this->reset();
+	}
 
-		// delete the key from the redis server
-		if ($key and static::$redis->del($key) === false)
+	/** Compare and delete the exact payload whose expiration was checked. */
+	protected function _delete_expired()
+	{
+		if ($this->_read_key !== null and $this->_read_payload !== null)
 		{
-			// do something here?
+			$this->_eval(<<<'LUA'
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+LUA
+			, array($this->_read_key), array($this->_read_payload));
 		}
-
+		$this->_read_key = $this->_read_payload = null;
 		$this->reset();
 	}
 
 	/**
-	 * Purge all caches
-	 *
-	 * @param   string  $section  limit purge to subsection
-	 * @return  bool
+	 * Invalidate exactly this namespace or a section and all descendants.
+	 * Only null clears the namespace; '0' is an ordinary section. Root item
+	 * 'users' does not belong to section 'users' (which contains 'users.one').
+	 * Values remain physically present until TTL/eviction, never scanned/flushed.
 	 */
 	public function delete_all($section)
 	{
-		// determine the section index name
-		$section = empty($section) ? '' : '.'.$section;
-
-		// get the directory index
-		$index = static::$redis->get($this->config['cache_id'].':dir:');
-		is_null($index) or $index = $this->_unserialize($index);
-
-		if (is_array($index))
+		if ($section !== null)
 		{
-			if (!empty($section))
+			if ( ! is_string($section) and ! is_int($section))
 			{
-				// limit the delete if we have a valid section
-				$dirs = array();
-				foreach ($index as $entry)
-				{
-					if ($entry == $section or strpos($entry, $section.'.') === 0)
-					{
-						$dirs[] = $entry;
-					}
-				}
+				throw new \InvalidArgumentException('A cache section must be a non-empty string, or null to clear the namespace.');
 			}
-			else
-			{
-				// else delete the entire contents of the cache
-				$dirs = $index;
-			}
-
-			// loop through the selected indexes
-			foreach ($dirs as $dir)
-			{
-				// get the stored cache entries for this index
-				$list = static::$redis->get($this->config['cache_id'].':index:'.$dir);
-				if (is_null($list))
-				{
-					$list = array();
-				}
-				else
-				{
-					$list = $this->_unserialize($list);
-				}
-
-				// delete all stored keys
-				foreach($list as $item)
-				{
-					static::$redis->del($item[0]);
-				}
-
-				// and delete the index itself
-				static::$redis->del($this->config['cache_id'].':index:'.$dir);
-			}
-
-			// update the directory index
-			static::$redis->set($this->config['cache_id'].':dir:', $this->_serialize(array_diff($index, $dirs)));
+			$section = static::stringify_identifier($section);
 		}
-	}
-
-	// ---------------------------------------------------------------------
-
-	/**
-	 * Translates a given identifier to a valid redis key
-	 *
-	 * @param   string
-	 * @return  string
-	 */
-	protected function identifier_to_key( $identifier )
-	{
-		return $this->config['cache_id'].':'.$identifier;
-	}
-
-	/**
-	 * Prepend the cache properties
-	 *
-	 * @return string
-	 */
-	protected function prep_contents()
-	{
-		$properties = array(
-			'created'          => $this->created,
-			'expiration'       => $this->expiration,
-			'dependencies'     => $this->dependencies,
-			'content_handler'  => $this->content_handler,
-		);
-		$properties = '{{'.static::PROPS_TAG.'}}'.json_encode($properties).'{{/'.static::PROPS_TAG.'}}';
-
-		return $properties.$this->contents;
-	}
-
-	/**
-	 * Remove the prepended cache properties and save them in class properties
-	 *
-	 * @param   string
-	 * @throws \UnexpectedValueException
-	 */
-	protected function unprep_contents($payload)
-	{
-		$properties_end = strpos($payload, '{{/'.static::PROPS_TAG.'}}');
-		if ($properties_end === FALSE)
+		if ($this->connection->set($this->_generation_key($section), $this->_new_key()) !== true)
 		{
-			throw new \UnexpectedValueException('Cache has bad formatting');
+			throw new \FuelException('Redis failed to invalidate a cache generation.');
 		}
-
-		$this->contents = substr($payload, $properties_end + strlen('{{/'.static::PROPS_TAG.'}}'));
-		$props = substr(substr($payload, 0, $properties_end), strlen('{{'.static::PROPS_TAG.'}}'));
-		$props = json_decode($props, true);
-		if ($props === NULL)
-		{
-			throw new \UnexpectedValueException('Cache properties retrieval failed');
-		}
-
-		$this->created          = $props['created'];
-		$this->expiration       = is_null($props['expiration']) ? null : (int) ($props['expiration'] - time());
-		$this->dependencies     = $props['dependencies'];
-		$this->content_handler  = $props['content_handler'];
-	}
-
-	/**
-	 * Save a cache, this does the generic pre-processing
-	 *
-	 * @return  bool  success
-	 */
-	protected function _set()
-	{
-		// get the key for the cache identifier
-		$key = $this->_get_key();
-
-		// write the cache
-		static::$redis->set($key, $this->prep_contents());
-		if ( ! empty($this->expiration))
-		{
-			static::$redis->expireat($key, $this->expiration);
-		}
-
-		// update the index
-		$this->_update_index($key);
-
 		return true;
 	}
 
-	/**
-	 * Load a cache, this does the generic post-processing
-	 *
-	 * @return  bool  success
-	 */
+	protected function prep_contents()
+	{
+		return '{{'.static::PROPS_TAG.'}}'.json_encode($this->_properties(), JSON_THROW_ON_ERROR)
+			.'{{/'.static::PROPS_TAG.'}}'.$this->contents;
+	}
+
+	protected function unprep_contents($payload)
+	{
+		$start = '{{'.static::PROPS_TAG.'}}';
+		$end = '{{/'.static::PROPS_TAG.'}}';
+		if ( ! is_string($payload) or ! str_starts_with($payload, $start)
+			or ($position = strpos($payload, $end, strlen($start))) === false)
+		{
+			throw new \UnexpectedValueException('Cache has bad formatting');
+		}
+		$props = json_decode(substr($payload, strlen($start), $position - strlen($start)), true);
+		if ( ! is_array($props))
+		{
+			throw new \UnexpectedValueException('Cache properties retrieval failed');
+		}
+		$this->_load_properties($props);
+		$this->contents = substr($payload, $position + strlen($end));
+	}
+
+	protected function _set()
+	{
+		if ($this->expiration !== null and $this->expiration > intdiv(PHP_INT_MAX, 1000))
+		{
+			throw new \InvalidArgumentException('Redis expiration exceeds its signed millisecond timestamp range.');
+		}
+		// Never retry across a clear: computed data belongs to this snapshot.
+		$generations = $this->_get_generations();
+		$keys = array_merge(array_keys($generations), array($this->_key_from_generations($generations)));
+		$arguments = array_merge(array_values($generations), array($this->prep_contents(), $this->expiration === null ? '' : (string) $this->expiration));
+		$result = $this->_eval(<<<'LUA'
+for i = 1, #KEYS - 1 do
+    if redis.call('GET', KEYS[i]) ~= ARGV[i] then return 0 end
+end
+if ARGV[#KEYS + 1] == '' then
+    redis.call('SET', KEYS[#KEYS], ARGV[#KEYS])
+else
+    redis.call('SET', KEYS[#KEYS], ARGV[#KEYS], 'EXAT', ARGV[#KEYS + 1])
+end
+return 1
+LUA
+		, $keys, $arguments);
+		if ($result !== 0 and $result !== 1)
+		{
+			throw new \FuelException('Redis returned an invalid cache write result.');
+		}
+		// Zero is an overlapping invalidation, not a transport/backend failure.
+		return true;
+	}
+
 	protected function _get()
 	{
-		// get the key for the cache identifier
-		$key = $this->_get_key();
-
-		// fetch the cache data from the redis server
-		$payload = static::$redis->get($key);
-
-		// Prevent to pass null payload to unprep_contents, which would result to an error
-		if (is_null($payload))
+		$this->_read_key = $this->_read_payload = null;
+		$generations = $this->_get_generations();
+		$key = $this->_key_from_generations($generations);
+		$keys = array_merge(array_keys($generations), array($key));
+		$payload = $this->_eval(<<<'LUA'
+for i = 1, #KEYS - 1 do
+    if redis.call('GET', KEYS[i]) ~= ARGV[i] then return false end
+end
+return redis.call('GET', KEYS[#KEYS])
+LUA
+		, $keys, array_values($generations));
+		if ($payload === null)
 		{
 			return false;
 		}
-
 		try
 		{
 			$this->unprep_contents($payload);
@@ -302,215 +174,83 @@ class Cache_Storage_Redis extends \Cache_Storage_Driver
 		{
 			return false;
 		}
-
+		$this->_read_key = $key;
+		$this->_read_payload = $payload;
 		return true;
 	}
 
-	/**
-	 * validate a driver config value
-	 *
-	 * @param   string  $name   name of the config variable to validate
-	 * @param   mixed   $value  value
-	 * @return  mixed
-	 */
-	protected function _validate_config($name, $value)
+	/** Every script declares all accessed keys; one namespace shares a hash tag. */
+	protected function _eval($script, array $keys, array $arguments)
 	{
-		switch ($name)
-		{
-			case 'database':
-				// do we have a database config
-				if (empty($value) or ! is_string($value))
-				{
-					$value = 'default';
-				}
-			break;
-
-			case 'cache_id':
-				if (empty($value) or ! is_string($value))
-				{
-					$value = 'fuel';
-				}
-			break;
-
-			case 'expiration':
-				if (empty($value) or ! is_numeric($value))
-				{
-					$value = null;
-				}
-			break;
-
-			default:
-			break;
-		}
-
-		return $value;
+		return $this->connection->eval($script, (string) count($keys), ...array_merge($keys, $arguments));
 	}
 
-	/**
-	 * get's the redis key belonging to the cache identifier
-	 *
-	 * @param   bool  $remove  if true, remove the key retrieved from the index
-	 * @return  string
-	 */
-	protected function _get_key($remove = false)
-	{
-		// get the current index information
-		list($identifier, $sections, $index) = $this->_get_index();
-		$index = $index === null ? array() : $index = $this->_unserialize($index);
-
-		// get the key from the index
-		$key = isset($index[$identifier][0]) ? $index[$identifier][0] : false;
-
-		if ($remove === true)
-		{
-			if ( $key !== false )
-			{
-				unset($index[$identifier]);
-				static::$redis->set($this->config['cache_id'].':index:'.$sections, $this->_serialize($index));
-			}
-		}
-		else
-		{
-			// create a new key if needed
-			$key === false and $key = $this->_new_key();
-		}
-
-		return $key;
-	}
-
-	/**
-	 * generate a new unique key for the current identifier
-	 *
-	 * @return  string
-	 */
 	protected function _new_key()
 	{
-		$key = '';
-		while (strlen($key) < 32)
-		{
-			$key .= mt_rand(0, mt_getrandmax());
-		}
-		return md5($this->config['cache_id'].'_'.uniqid($key, TRUE));
+		return bin2hex(random_bytes(16));
+	}
+
+	protected function _generation_key($section)
+	{
+		return static::KEY_VERSION.'{'.hash('sha256', $this->config['cache_id']).'}:g:'
+			.($section === null ? 'root' : hash('sha256', $section));
+	}
+
+	protected function _key_from_generations(array $generations)
+	{
+		return static::KEY_VERSION.'{'.hash('sha256', $this->config['cache_id']).'}:v:'
+			.hash('sha256', serialize(array($this->identifier, $generations)));
+	}
+
+	protected function _get_key($remove = false)
+	{
+		return $this->_key_from_generations($this->_get_generations());
 	}
 
 	/**
-	 * Get the section index
-	 *
-	 * @return  array  containing the identifier, the sections, and the section index
+	 * Atomic initialization of the whole ancestor chain. Missing metadata gets
+	 * unpredictable identities, so old values cannot reappear after eviction.
 	 */
-	protected function _get_index()
+	protected function _get_generations()
 	{
-		// get the section name and identifier
-		$sections = explode('.', $this->identifier);
-		if (count($sections) > 1)
+		$keys = array($this->_generation_key(null));
+		$parts = explode('.', $this->identifier);
+		array_pop($parts);
+		$path = array();
+		foreach ($parts as $part)
 		{
-			$identifier = array_pop($sections);
-			$sections = '.'.implode('.', $sections);
+			$path[] = $part;
+			$keys[] = $this->_generation_key(implode('.', $path));
 		}
-		else
+		$candidates = array();
+		foreach ($keys as $key)
 		{
-			$identifier = $this->identifier;
-			$sections = '';
+			$candidates[] = $this->_new_key();
 		}
-
-		// get the cache index and return it
-		return array($identifier, $sections, static::$redis->get($this->config['cache_id'].':index:'.$sections));
-	}
-
-	/**
-	 * Update the section index
-	 *
-	 * @param  string  cache key
-	 */
-	protected function _update_index($key)
-	{
-		// get the current index information
-		list($identifier, $sections, $index) = $this->_get_index();
-		$index = $index === null ? array() : $index = $this->_unserialize($index);
-
-		// store the key in the index and write the index back
-		$index[$identifier] = array($key, $this->created);
-
-		static::$redis->set($this->config['cache_id'].':index:'.$sections, $this->_serialize($index));
-
-		// get the directory index
-		$index = static::$redis->get($this->config['cache_id'].':dir:');
-		$index = $index === null ? array() : $index = $this->_unserialize($index);
-
-		if (is_array($index))
+		$values = $this->_eval(<<<'LUA'
+local values = {}
+for i, key in ipairs(KEYS) do
+    local value = redis.call('GET', key)
+    if not value then
+        value = ARGV[i]
+        redis.call('SET', key, value)
+    end
+    values[i] = value
+end
+return values
+LUA
+		, $keys, $candidates);
+		if ( ! is_array($values) or count($values) !== count($keys))
 		{
-			if ( ! in_array($sections, $index))
+			throw new \FuelException('Redis cache generations are unavailable.');
+		}
+		foreach ($values as $value)
+		{
+			if ( ! is_string($value) or preg_match('/^[a-f0-9]{32}$/D', $value) !== 1)
 			{
-				$index[] = $sections;
+				throw new \FuelException('Redis cache generation is invalid.');
 			}
 		}
-		else
-		{
-			$index = array($sections);
-		}
-
-		// update the directory index
-		static::$redis->set($this->config['cache_id'].':dir:', $this->_serialize($index));
-	}
-
-	/**
-	 * Serialize an array
-	 *
-	 * This function first converts any slashes found in the array to a temporary
-	 * marker, so when it gets unserialized the slashes will be preserved
-	 *
-	 * @param   array
-	 * @return  string
-	 */
-	protected function _serialize($data)
-	{
-		if (is_array($data))
-		{
-			foreach ($data as $key => $val)
-			{
-				if (is_string($val))
-				{
-					$data[$key] = str_replace('\\', '{{slash}}', $val);
-				}
-			}
-		}
-		else
-		{
-			if (is_string($data))
-			{
-				$data = str_replace('\\', '{{slash}}', $data);
-			}
-		}
-
-		return serialize($data);
-	}
-
-	/**
-	 * Unserialize
-	 *
-	 * This function unserializes a data string, then converts any
-	 * temporary slash markers back to actual slashes
-	 *
-	 * @param   array
-	 * @return  string
-	 */
-	protected function _unserialize($data)
-	{
-		$data = @unserialize(stripslashes($data));
-
-		if (is_array($data))
-		{
-			foreach ($data as $key => $val)
-			{
-				if (is_string($val))
-				{
-					$data[$key] = str_replace('{{slash}}', '\\', $val);
-				}
-			}
-
-			return $data;
-		}
-
-		return (is_string($data)) ? str_replace('{{slash}}', '\\', $data) : $data;
+		return array_combine($keys, $values);
 	}
 }

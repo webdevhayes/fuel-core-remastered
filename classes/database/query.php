@@ -60,6 +60,9 @@ class Database_Query
 	 */
 	protected $_connection = null;
 
+	/** @var string|null Logical primary for execution-time replica routing. */
+	protected $_read_connection = null;
+
 	/**
 	 * Creates a new SQL query of the specified type.
 	 *
@@ -223,7 +226,25 @@ class Database_Query
 			$db = \Database_Connection::instance($db);
 		}
 		$this->_connection = $db;
+		$this->_read_connection = null;
 
+		return $this;
+	}
+
+	/**
+	 * Opt a SELECT into execution-time replica routing. Explicit connection
+	 * objects passed to execute()/set_connection() remain authoritative.
+	 * Raw queries must declare DB::SELECT to opt in; ordinary raw SQL keeps
+	 * its historical primary-connection behavior.
+	 */
+	public function use_read_replica($db = null)
+	{
+		if ($this->_type !== \DB::SELECT)
+		{
+			throw new \LogicException('Replica routing requires an explicit SELECT query type.');
+		}
+		$this->set_connection($db);
+		$this->_read_connection = (string) $this->_connection;
 		return $this;
 	}
 
@@ -274,7 +295,11 @@ class Database_Query
 	 */
 	public function execute($db = null)
 	{
-		if ($this->_connection !== null and $db === null)
+		if ($db === null and $this->_read_connection !== null)
+		{
+			$db = \Database_Connection::instance($this->_read_connection, null, false);
+		}
+		elseif ($this->_connection !== null and $db === null)
 		{
 			$db = $this->_connection;
 		}
@@ -321,7 +346,7 @@ class Database_Query
 		// fetch the result caching flag
 		$caching = isset($this->_caching) ? $this->_caching : $db->caching();
 
-		if ($caching and ! empty($this->_lifetime) and $this->_type === \DB::SELECT)
+		if ($caching and ! $db->read_consistency_pinned() and ! empty($this->_lifetime) and $this->_type === \DB::SELECT)
 		{
 			$cache_key = empty($this->_cache_key) ?
 				'db.'.md5('Database_Connection::query("'.$db.'", "'.$sql.'")') : $this->_cache_key;

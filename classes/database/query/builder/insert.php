@@ -30,6 +30,23 @@ class Database_Query_Builder_Insert extends \Database_Query_Builder
 	 */
 	protected $_values = array();
 
+	/** @var string|null Explicit generated/natural key returned by an insert. */
+	protected $_returning = null;
+
+	/**
+	 * Return one key column through the existing array(id, affected rows) API.
+	 * Available on PostgreSQL and SQLite; reset() clears this option.
+	 */
+	public function returning($column)
+	{
+		if ( ! is_string($column) or $column === '' or strpos($column, '*') !== false)
+		{
+			throw new \InvalidArgumentException('returning() requires one named key column.');
+		}
+		$this->_returning = $column;
+		return $this;
+	}
+
 	/**
 	 * Set the table and columns for an insert.
 	 *
@@ -161,7 +178,12 @@ class Database_Query_Builder_Insert extends \Database_Query_Builder
 		if ( ! $db instanceof \Database_Connection)
 		{
 			// Get the database instance
-			$db = \Database_Connection::instance($db);
+			$db = ($db === null and $this->_connection !== null) ? $this->_connection : \Database_Connection::instance($db);
+		}
+
+		if ($this->_returning !== null and ( ! $db instanceof \Database_PDO_Connection or ! in_array($db->driver_name(), array('pgsql', 'sqlite'), true)))
+		{
+			throw new \LogicException('Insert returning() is supported by PostgreSQL and SQLite connections.');
 		}
 
 		// Start an insertion query
@@ -199,7 +221,7 @@ class Database_Query_Builder_Insert extends \Database_Query_Builder
 			$query .= (string) $this->_values;
 		}
 
-		return $query;
+		return $query.($this->_returning === null ? '' : ' RETURNING '.$db->quote_identifier($this->_returning));
 	}
 
 	/**
@@ -213,6 +235,7 @@ class Database_Query_Builder_Insert extends \Database_Query_Builder
 		$this->_columns = array();
 		$this->_values  = array();
 		$this->_parameters = array();
+		$this->_returning = null;
 
 		return $this;
 	}

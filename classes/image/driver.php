@@ -83,10 +83,25 @@ abstract class Image_Driver
 	public function preset($name)
 	{
 		$vars = func_get_args();
-		if (isset($this->config['presets'][$name]))
+		if (( ! is_string($name) and ! is_int($name)) or (string) $name === '')
 		{
-			$old_config   = $this->config;
-			$this->config = array_merge($this->config, $this->config['presets'][$name]);
+			throw new \InvalidArgumentException('An image preset name must be a non-empty string or integer key.');
+		}
+
+		// Arr::get checks the literal key before walking a dotted path. A sentinel
+		// distinguishes a missing preset from an intentionally empty array.
+		$missing = new \stdClass();
+		$presets = isset($this->config['presets']) ? $this->config['presets'] : array();
+		$preset = is_array($presets) ? \Arr::get($presets, (string) $name, $missing) : $missing;
+		if ($preset === $missing or ! is_array($preset))
+		{
+			throw new \InvalidArgumentException('Could not load image preset "'.$name.'": the selected preset must be an array.');
+		}
+
+		$old_config   = $this->config;
+		$this->config = array_merge($this->config, $preset);
+		try
+		{
 			foreach ($this->config['actions'] AS $action)
 			{
 				$func = $action[0];
@@ -100,11 +115,10 @@ abstract class Image_Driver
 				}
 				call_fuel_func_array(array($this, $func), $action);
 			}
-			$this->config = $old_config;
 		}
-		else
+		finally
 		{
-			throw new \InvalidArgumentException("Could not load preset $name, you sure it exists?");
+			$this->config = $old_config;
 		}
 		return $this;
 	}

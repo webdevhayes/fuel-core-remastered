@@ -150,38 +150,74 @@ class Redis_Db
 	 */
 	public function execute()
 	{
-		// open a Redis connection and execute the queued commands
-		foreach ($this->queue as $command)
+		// Detach the batch before I/O. A failed command must never be replayed
+		// when a caller catches an exception and performs another operation.
+		$commands = $this->queue;
+		$pipelined = $this->pipelined;
+		$this->queue = array();
+		$this->pipelined = false;
+		if ( ! is_resource($this->connection))
 		{
-			for ($written = 0; $written < strlen($command); $written += $fwrite)
+			throw new \RedisException('Redis connection is closed; explicitly create a new connection.');
+		}
+
+		$responses = array();
+		$server_error = null;
+		try
+		{
+			foreach ($commands as $command)
 			{
-				$fwrite = fwrite($this->connection, substr($command, $written));
-				if ($fwrite === false || $fwrite <= 0)
+				for ($written = 0; $written < strlen($command); $written += $count)
 				{
-					throw new \RedisException('Failed to write entire command to stream');
+					$count = fwrite($this->connection, substr($command, $written));
+					if ($count === false or $count <= 0)
+					{
+						throw new \RedisException('Failed to write entire command to stream');
+					}
+				}
+			}
+			foreach ($commands as $command)
+			{
+				// Server error replies are complete protocol values. Consume the
+				// whole batch before reporting the first error, preserving framing.
+				$response = $this->readResponse(true);
+				$server_error ??= $this->response_error($response);
+				$responses[] = $response;
+			}
+		}
+		catch (\Throwable $error)
+		{
+			// An incomplete response or write leaves execution/result status
+			// uncertain. Close it; reconnecting/replaying is a caller decision.
+			fclose($this->connection);
+			$this->connection = false;
+			throw $error;
+		}
+		if ($server_error !== null)
+		{
+			throw $server_error;
+		}
+		return $pipelined ? $responses : ($responses[0] ?? null);
+	}
+
+	/** Find a server error after consuming the complete (possibly nested) reply. */
+	protected function response_error($response)
+	{
+		if ($response instanceof \RedisException)
+		{
+			return $response;
+		}
+		if (is_array($response))
+		{
+			foreach ($response as $item)
+			{
+				if (($error = $this->response_error($item)) !== null)
+				{
+					return $error;
 				}
 			}
 		}
-
-		// Read in the results from the pipelined commands
-		$responses = array();
-		for ($i = 0; $i < count($this->queue); $i++)
-		{
-			$responses[] = $this->readResponse();
-		}
-
-		// Clear the queue and return the response
-		$this->queue = array();
-
-		if ($this->pipelined)
-		{
-			$this->pipelined = false;
-			return $responses;
-		}
-		else
-		{
-			return $responses[0];
-		}
+		return null;
 	}
 
 	/**
@@ -252,16 +288,43 @@ class Redis_Db
 		}
 	}
 
-	protected function readResponse()
+	/** Parse RESP numeric frames without accepting truncation or integer overflow. */
+	protected function response_integer($value, $minimum)
+	{
+		if ( ! preg_match('/^([+-]?)([0-9]+)$/D', $value, $parts))
+		{
+			throw new \RedisException('Invalid Redis numeric response');
+		}
+		$digits = ltrim($parts[2], '0');
+		$maximum = $parts[1] === '-' ? substr((string) PHP_INT_MIN, 1) : (string) PHP_INT_MAX;
+		if (strlen($digits) > strlen($maximum)
+			or (strlen($digits) === strlen($maximum) and strcmp($digits, $maximum) > 0))
+		{
+			throw new \RedisException('Redis numeric response exceeds the PHP integer range');
+		}
+		$result = (int) $value;
+		if ($result < $minimum)
+		{
+			throw new \RedisException('Invalid negative Redis response size');
+		}
+		return $result;
+	}
+
+	protected function readResponse($return_errors = false)
 	{
 		//  parse the response based on the reply identifier
-		$reply = trim(fgets($this->connection, 512));
+		$line = fgets($this->connection);
+		if ($line === false or ! str_ends_with($line, CRLF))
+		{
+			throw new \RedisException('Failed to read a complete response from stream');
+		}
+		$reply = substr($line, 0, -2);
 
 		switch (substr($reply, 0, 1))
 		{
 			// error reply
 			case '-':
-				throw new \RedisException(substr($reply, 1));
+				$response = new \RedisException(substr($reply, 1));
 				break;
 
 			// inline reply
@@ -276,19 +339,20 @@ class Redis_Db
 			// bulk reply
 			case '$':
 				$response = null;
-				if ($reply == '$-1')
+				$size = $this->response_integer(substr($reply, 1), -1);
+				if ($size === -1)
 				{
 					break;
 				}
+				$response = '';
 				$read = 0;
-				$size = intval(substr($reply, 1));
 				if ($size > 0)
 				{
 					do
 					{
 						$block_size = ($size - $read) > 1024 ? 1024 : ($size - $read);
 						$r = fread($this->connection, $block_size);
-						if ($r === false)
+						if ($r === false or $r === '')
 						{
 							throw new \RedisException('Failed to read response from stream');
 						}
@@ -301,13 +365,25 @@ class Redis_Db
 					while ($read < $size);
 				}
 
-				 // discard the crlf
-				fread($this->connection, 2);
+				$terminator = '';
+				while (strlen($terminator) < 2)
+				{
+					$part = fread($this->connection, 2 - strlen($terminator));
+					if ($part === false or $part === '')
+					{
+						throw new \RedisException('Failed to read response terminator from stream');
+					}
+					$terminator .= $part;
+				}
+				if ($terminator !== CRLF)
+				{
+					throw new \RedisException('Invalid Redis response terminator');
+				}
 				break;
 
 			// multi-bulk reply
 			case '*':
-				$count = intval(substr($reply, 1));
+				$count = $this->response_integer(substr($reply, 1), -1);
 				if ($count == '-1')
 				{
 					return null;
@@ -315,13 +391,13 @@ class Redis_Db
 				$response = array();
 				for ($i = 0; $i < $count; $i++)
 				{
-					$response[] = $this->readResponse();
+					$response[] = $this->readResponse(true);
 				}
 				break;
 
 			// integer reply
 			case ':':
-				$response = intval(substr($reply, 1));
+				$response = $this->response_integer(substr($reply, 1), PHP_INT_MIN);
 				break;
 
 			default:
@@ -329,7 +405,10 @@ class Redis_Db
 				break;
 		}
 
-		// party on...
+		if ( ! $return_errors and ($error = $this->response_error($response)) !== null)
+		{
+			throw $error;
+		}
 		return $response;
 	}
 

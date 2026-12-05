@@ -24,6 +24,10 @@ class Database_SQLite_Builder_Delete extends \Database_Query_Builder_Delete
 	 */
 	public function compile($db = null)
 	{
+		if ($this->_limit !== null or ! empty($this->_order_by))
+		{
+			throw new \LogicException('SQLite DELETE builders do not support LIMIT or ORDER BY; use an explicit key subquery.');
+		}
 		if ( ! $db instanceof \Database_Connection)
 		{
 			// Get the database instance

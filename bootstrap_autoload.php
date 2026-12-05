@@ -92,6 +92,8 @@ function setup_autoloader()
 		'Fuel\\Core\\Database_Pdo_Cached'              => COREPATH.'classes/database/pdo/cached.php',
 		// Platform specific PDO drivers
 		'Fuel\\Core\\Database_MySQL_Connection'        => COREPATH.'classes/database/mysql/connection.php',
+		'Fuel\\Core\\Database_PostgreSQL_Connection'   => COREPATH.'classes/database/postgresql/connection.php',
+		'Fuel\\Core\\Database_PostgreSQL_Schema'       => COREPATH.'classes/database/postgresql/schema.php',
 		'Fuel\\Core\\Database_SQLite_Connection'       => COREPATH.'classes/database/sqlite/connection.php',
 		'Fuel\\Core\\Database_Sqlsrv_Connection'       => COREPATH.'classes/database/sqlsrv/connection.php',
 		'Fuel\\Core\\Database_Dblib_Connection'        => COREPATH.'classes/database/dblib/connection.php',
@@ -143,6 +145,7 @@ function setup_autoloader()
 
 		'Fuel\\Core\\HttpException'                    => COREPATH.'classes/httpexception.php',
 		'Fuel\\Core\\HttpBadRequestException'          => COREPATH.'classes/httpexceptions.php',
+		'Fuel\\Core\\Http_Problem'                    => COREPATH.'classes/http/problem.php',
 		'Fuel\\Core\\HttpNoAccessException'            => COREPATH.'classes/httpexceptions.php',
 		'Fuel\\Core\\HttpNotFoundException'            => COREPATH.'classes/httpexceptions.php',
 		'Fuel\\Core\\HttpServerErrorException'         => COREPATH.'classes/httpexceptions.php',
@@ -171,10 +174,15 @@ function setup_autoloader()
 		'Fuel\\Core\\Lang_Yml'                         => COREPATH.'classes/lang/yml.php',
 
 		'Fuel\\Core\\Log'                              => COREPATH.'classes/log.php',
+		'Fuel\\Core\\Psr_Cache'                        => COREPATH.'classes/psr/cache.php',
+		'Fuel\\Core\\Psr_Cache_Exception'              => COREPATH.'classes/psr/cache/exception.php',
+		'Fuel\\Core\\Psr_Cache_InvalidArgument'        => COREPATH.'classes/psr/cache/invalidargument.php',
+		'Fuel\\Core\\Psr_Logger'                       => COREPATH.'classes/psr/logger.php',
 
 		'Fuel\\Core\\Markdown'                         => COREPATH.'classes/markdown.php',
 
 		'Fuel\\Core\\Migrate'                          => COREPATH.'classes/migrate.php',
+		'Fuel\\Core\\Migrate_Namespace'                => COREPATH.'classes/migrate/namespace.php',
 
 		'Fuel\\Core\\Model'                            => COREPATH.'classes/model.php',
 		'Fuel\\Core\\Model_Crud'                       => COREPATH.'classes/model/crud.php',

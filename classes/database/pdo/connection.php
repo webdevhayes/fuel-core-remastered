@@ -32,8 +32,11 @@ class Database_PDO_Connection extends \Database_Connection
 	 */
 	protected function __construct($name, array $config)
 	{
-		// use the MySQL schema processor for generic PDO connections
-		$this->_schema = new \Database_MYSQL_Schema($name, $this);
+		// Preserve the engine-specific schema selected by a PDO subclass.
+		if ( ! $this->_schema)
+		{
+			$this->_schema = new \Database_MYSQL_Schema($name, $this);
+		}
 
 		// call the parent consructor
 		parent::__construct($name, $config);
@@ -107,6 +110,7 @@ class Database_PDO_Connection extends \Database_Connection
 
 		// and reset the savepoint depth
 		$this->_transaction_depth = 0;
+		$this->_in_transaction = false;
 
 		return true;
 	}
@@ -254,6 +258,7 @@ class Database_PDO_Connection extends \Database_Connection
 
 		// Set the last query
 		$this->last_query = $sql;
+		$this->record_write($type);
 
 		if ($type === \DB::SELECT)
 		{
@@ -271,9 +276,20 @@ class Database_PDO_Connection extends \Database_Connection
 		}
 		elseif ($type === \DB::INSERT)
 		{
+			// RETURNING obtains the ID from this statement itself. Consume every
+			// returned row so SQLite completes the write and the cursor closes.
+			if ($result->columnCount() > 0)
+			{
+				$ids = $result->fetchAll(\PDO::FETCH_COLUMN, 0);
+				$result->closeCursor();
+				return array($ids[0] ?? null, count($ids));
+			}
+			// PostgreSQL lastInsertId() invokes lastval(), which can fail and
+			// abort a transaction for tables without sequences. No ID is guessed.
+			$id = $this->driver_name() === 'pgsql' ? null : $this->_connection->lastInsertId();
 			// Return a list of insert id and rows created
 			return array(
-				$this->_connection->lastInsertId(),
+				$id,
 				$result->rowCount(),
 			);
 		}

@@ -233,6 +233,7 @@ class Errorhandler
 	{
 		$severity = method_exists($e, 'getSeverity') ? ($e->getSeverity() == 0 ? $e->getCode() : $e->getSeverity()) : $e->getCode();
 		$fatal = (bool) ( ! in_array($severity, \Config::get('errors.continue_on', array())));
+		if ($fatal and \Http_Problem::should_render()) static::show_problem();
 		$data = static::prepare_exception($e, $fatal);
 
 		if ($fatal)
@@ -310,12 +311,25 @@ class Errorhandler
 			return static::show_php_error($e);
 		}
 
+		if (\Http_Problem::should_render()) static::show_problem();
+
 		if ( ! headers_sent())
 		{
 			$protocol = \Input::server('SERVER_PROTOCOL') ? \Input::server('SERVER_PROTOCOL') : 'HTTP/1.1';
 			header($protocol.' 500 Internal Server Error');
 		}
 		exit(\View::forge('errors'.DS.'production'));
+	}
+
+	/** Fatal API errors never include buffered HTML or diagnostic details. */
+	protected static function show_problem()
+	{
+		while (ob_get_level() > 0)
+		{
+			if ( ! ob_end_clean()) break;
+		}
+		\Http_Problem::response(500)->send(true);
+		exit(1);
 	}
 
 	protected static function prepare_exception($e, $fatal = true)

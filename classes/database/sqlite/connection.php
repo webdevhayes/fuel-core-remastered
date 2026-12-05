@@ -25,7 +25,11 @@ class Database_SQLite_Connection extends \Database_PDO_Connection
 	 */
 	protected function __construct($name, array $config)
 	{
-		// MySQL schema processor
+		if (empty($config['identifier']))
+		{
+			$config['identifier'] = '"';
+		}
+		// SQLite schema processor
 		$this->_schema = new \Database_SQLite_Schema($name, $this);
 
 		// finish constructing the object
@@ -71,9 +75,8 @@ class Database_SQLite_Connection extends \Database_PDO_Connection
 	 */
 	public function list_tables($like = null)
 	{
-		$query = 'SELECT name FROM sqlite_master WHERE type = "table" AND name != "sqlite_sequence" AND name != "geometry_columns" AND name != "spatial_ref_sys"'
-             . 'UNION ALL SELECT name FROM sqlite_temp_master '
-             . 'WHERE type = "table"';
+		$this->_connection or $this->connect();
+		$query = "SELECT name FROM (SELECT name FROM sqlite_master WHERE type = 'table' UNION SELECT name FROM sqlite_temp_master WHERE type = 'table') WHERE name NOT GLOB 'sqlite_*' AND name NOT IN ('geometry_columns', 'spatial_ref_sys')";
 
 		if (is_string($like))
 		{
@@ -104,26 +107,39 @@ class Database_SQLite_Connection extends \Database_PDO_Connection
 	 */
 	public function list_columns($table, $like = null)
 	{
-		$query = "PRAGMA table_info('" . $this->quote_table($table) . "')";
+		$this->_connection or $this->connect();
+		$query = 'SELECT * FROM pragma_table_info('.$this->quote($this->table_prefix($table)).')';
+		if (is_string($like))
+		{
+			$query .= ' WHERE name LIKE '.$this->quote($like);
+		}
+		$query .= ' ORDER BY cid';
 		$q = $this->_connection->prepare($query);
 		$q->execute();
 		$result = $q->fetchAll();
 
-		$count = 0;
+		// An INTEGER PRIMARY KEY is generated only when it aliases rowid.
+		// Composite keys, WITHOUT ROWID and inline PRIMARY KEY DESC all have
+		// a separate primary-key index. Ordinary rowid aliases do not.
+		$index = $this->_connection->query('SELECT 1 FROM pragma_index_list('.$this->quote($this->table_prefix($table)).") WHERE origin = 'pk' LIMIT 1");
+		$has_primary_index = $index->fetchColumn() !== false;
 		$columns = array();
 		foreach ($result as $row)
 		{
-			$column = $this->datatype($row['type']);
+			list($type, $length) = $this->_parse_type(strtolower($row['type']));
+			$column = $this->datatype($type);
+			$rowid_alias = $row['pk'] && $type === 'integer' && ! $has_primary_index;
 
 			$column['name']             = $row['name'];
 			$column['default']          = $row['dflt_value'];
-			$column['data_type']        = $row['type'];
-			$column['null']             = $row['notnull'];
-			$column['ordinal_position'] = ++$count;
+			$column['data_type']        = $type;
+			$column['null']             = ! (bool) $row['notnull'] && ! $rowid_alias;
+			$column['ordinal_position'] = (int) $row['cid'] + 1;
 			$column['comment']          = '';
-			$column['extra']            = $row['cid'];
-			$column['key']              = $row['pk'];
+			$column['extra']            = $rowid_alias ? 'auto_increment' : '';
+			$column['key']              = $row['pk'] ? 'PRI' : '';
 			$column['privileges']       = '';
+			$length === null or $column['character_maximum_length'] = (int) $length;
 
 			$columns[$row['name']] = $column;
 		}
