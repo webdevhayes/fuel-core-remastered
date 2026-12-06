@@ -503,7 +503,7 @@ class Format
 		// Get the headings
 		if ($no_headings !== false)
 		{
-			$headings = str_replace($escape.$enclosure, $enclosure, str_getcsv(array_shift($rows), $delimiter, $enclosure, $escape));
+			$headings = str_replace($escape.$enclosure, $enclosure, ($enclosure === '' ? explode($delimiter, array_shift($rows)) : str_getcsv(array_shift($rows), $delimiter, $enclosure, $escape)));
 			$headcount = count($headings);
 		}
 
@@ -512,7 +512,7 @@ class Format
 		foreach ($rows as $row)
 		{
 			// process the row
-			$data_fields = str_replace($escape.$enclosure, $enclosure, str_getcsv($incomplete.($incomplete ? $newline : '').$row, $delimiter, $enclosure, $escape));
+			$data_fields = str_replace($escape.$enclosure, $enclosure, ($enclosure === '' ? explode($delimiter, $incomplete.($incomplete ? $newline : '').$row) : str_getcsv($incomplete.($incomplete ? $newline : '').$row, $delimiter, $enclosure, $escape)));
 
 			// if we didn't have headers, the first row determines the number of fields
 			if ( ! isset($headcount))
