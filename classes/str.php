@@ -584,7 +584,7 @@ class Str
 		$encoding or $encoding = \Fuel::$encoding;
 
 		return (MBSTRING and $encoding)
-			? mb_substr_count($haystack, $needle, $offset, $encoding)
+			? mb_substr_count(mb_substr($haystack, $offset, null, $encoding), $needle, $encoding)
 			: substr_count($haystack, $needle, $offset);
 	}
 
