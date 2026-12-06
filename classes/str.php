@@ -565,8 +565,8 @@ class Str
 		$encoding or $encoding = \Fuel::$encoding;
 
 		return (MBSTRING and $encoding)
-			? mb_strrchr($haystack, $needle, $part, $encoding)
-			: strrchr($haystack, $needle, $part);
+			? mb_strrchr($haystack, $needle, $before_needle, $encoding)
+			: strrchr($haystack, $needle, $before_needle);
 	}
 
 	/**
