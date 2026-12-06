@@ -46,24 +46,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install required PHP integrations
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: bz2, imagick, soap, pdo_sqlsrv
-          coverage: xdebug
-          tools: none
-        env:
-          runner: self-hosted
-          update: 'false'
-          fail-fast: 'true'
+      - name: Build isolated PHP integrations
+        run: |
+          image="fuel-core-coverage:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build --file .github/coverage.Dockerfile --tag "$image" .github
+          echo "COVERAGE_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Check runtime
         run: |
-          php -v
+          docker run --rm "$COVERAGE_IMAGE" php -v
           composer --version
-          php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
-          php -m
-          bash scripts/prepare-coverage-locales.sh "$RUNNER_TEMP/fuel-locales-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker run --rm "$COVERAGE_IMAGE" php -m
       - name: Install dependencies
         run: |
           composer install --no-interaction --prefer-dist
@@ -85,9 +77,7 @@ jobs:
           FUEL_TEST_MEMCACHED_HOST: 127.0.0.1
           FUEL_TEST_MEMCACHED_PORT: ${{ job.services.memcached.ports[11211] }}
         run: |
-          set -o pipefail
-          mkdir -p coverage
-          php -d pcov.enabled=0 vendor/bin/phpunit -c phpunit.remaster.xml --display-skipped --fail-on-skipped --fail-on-warning --fail-on-risky --fail-on-deprecation --fail-on-phpunit-deprecation --coverage-text --coverage-clover coverage/clover.xml --log-junit coverage/junit.xml | tee coverage/summary.txt
+          bash scripts/test-coverage-container.sh "$COVERAGE_IMAGE"
       - name: Enforce exact full line coverage
         if: always()
         run: |
@@ -107,4 +97,6 @@ jobs:
           if-no-files-found: warn
       - name: Clean temporary integration packages
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/fuel-orm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/fuel-locales-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        run: |
+          rm -rf -- "$RUNNER_TEMP/fuel-orm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ -n ${COVERAGE_IMAGE:-} ]]; then docker image rm "$COVERAGE_IMAGE"; fi

@@ -33,6 +33,15 @@ monetary locales (or the Windows equivalents listed in the tests). Generate
 the Linux locales once when provisioning the test runner; missing locales
 fail with an actionable message rather than silently skipping coverage.
 
+Core CI builds `.github/coverage.Dockerfile` to supply PHP 8.4, the required
+native extensions, ImageMagick, Node.js and generated locales. The runner needs
+Docker access; package installation happens inside the image and does not need
+host sudo. `scripts/test-coverage-container.sh IMAGE` runs as the runner's UID,
+mounts the checkout and disposable job directory at their original paths, and
+passes the configured service endpoints through. Linux host networking reaches
+the job's dynamically published service ports. The strict suite and exact gate
+are unchanged. Docker caches the image build layers between runs.
+
 Core additionally needs `ext-bz2` and the genuine `pdo_sqlsrv` extension for
 legacy ZIP decompression and SQL Server driver option contracts. SQL Server
 transport failures use controlled PDO boundaries; other database integrations
