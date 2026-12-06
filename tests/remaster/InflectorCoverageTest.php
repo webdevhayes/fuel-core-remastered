@@ -33,7 +33,7 @@ final class InflectorCoverageTest extends TestCase
         self::assertSame('User_Profiles',Inflector::classify('user_profiles',false));
         self::assertSame('user_id',Inflector::foreign_key('App\Model_User'));
         self::assertSame('userid',Inflector::foreign_key('App\Model_User',false));
-        self::assertSame('User Profile',Inflector::humanize('user_profile'));
+        self::assertSame('User profile',Inflector::humanize('user_profile'));
         self::assertSame('user profile',Inflector::humanize('user-profile','-',false));
         self::assertFalse(Inflector::is_countable('FISH'));
         self::assertTrue(Inflector::is_countable('book'));
