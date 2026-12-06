@@ -129,6 +129,9 @@ class LegacyHtmlTest extends \PHPUnit\Framework\TestCase
 	 */
 	public function test_img()
 	{
+		Config::set('base_url', '');
+		Config::set('index_file', '');
+		Config::set('url_suffix', '');
 		$image_path = 'image.png';
 
 		// Internal uri
