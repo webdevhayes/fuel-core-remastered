@@ -37,12 +37,6 @@ class Database_SQLite_Builder_Update extends \Database_Query_Builder_Update
 		// Start an update query
 		$query = 'UPDATE '.$db->quote_table($this->_table);
 
-		if ( ! empty($this->_join))
-		{
-			// Add tables to join
-			$query .= ' '.$this->_compile_join($db, $this->_join);
-		}
-
 		// Add the columns to update
 		$query .= ' SET '.$this->_compile_set($db, $this->_set);
 
@@ -50,12 +44,6 @@ class Database_SQLite_Builder_Update extends \Database_Query_Builder_Update
 		{
 			// Add selection conditions
 			$query .= ' WHERE '.$this->_compile_conditions($db, $this->_where);
-		}
-
-		if ( ! empty($this->_order_by))
-		{
-			// Add sorting
-			$query .= ' '.$this->_compile_order_by($db, $this->_order_by);
 		}
 
 		return $query;

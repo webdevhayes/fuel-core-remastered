@@ -750,7 +750,7 @@ abstract class Session_Driver
 			if (is_array($cookie))
 			{
 				// cookies use nested arrays, other drivers have a string value
-				if (($this->config['driver'] === 'cookie' and ! is_array($cookie[0])) or
+				if ( ! isset($cookie[0]) or ($this->config['driver'] === 'cookie' and ! is_array($cookie[0])) or
 					($this->config['driver'] !== 'cookie' and ! is_string($cookie[0])))
 				{
 					// invalid specific format

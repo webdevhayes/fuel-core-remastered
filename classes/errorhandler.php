@@ -83,10 +83,7 @@ class Errorhandler
 	 */
 	public static function _init()
 	{
-		if (PHP_VERSION_ID < 80400)
-		{
-			static::$levels[E_STRICT] = 'Runtime Notice';
-		}
+
 	}
 
 	/**
@@ -197,7 +194,7 @@ class Errorhandler
 	 */
 	public static function notice($msg, $always_show = false)
 	{
-		$trace = array_merge(array('file' => '(unknown)', 'line' => '(unknown)'), \Arr::get(debug_backtrace(), 1));
+		$trace = array_merge(array('file' => '(unknown)', 'line' => '(unknown)'), \Arr::get(debug_backtrace(), 1, array()));
 		logger(\Fuel::L_DEBUG, 'Notice - '.$msg.' in '.$trace['file'].' on line '.$trace['line']);
 
 		if (\Fuel::$is_test or ( ! $always_show and (strpos(\Fuel::$env, \Fuel::PRODUCTION) === 0)))

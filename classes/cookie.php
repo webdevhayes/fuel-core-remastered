@@ -107,11 +107,6 @@ class Cookie
 		    return setcookie($name, $value, $expiration, $path, $domain, $secure, $http_only);
 		}
 
-		if (PHP_VERSION_ID < 70300)
-		{
-		    return setcookie($name, $value, $expiration, "{$path}; samesite={$same_site}", $domain, $secure, $http_only);
-		}
-
 		return setcookie($name, $value, array(
 		    'expires' => $expiration,
 		    'path' => $path,
@@ -156,11 +151,6 @@ class Cookie
 		is_null($domain) and $domain = '';
 
 		// Nullify the cookie and make it expire
-		if (PHP_VERSION_ID < 70300)
-		{
-		    return setcookie($name, "", -86400, "{$path}; samesite={$same_site}", $domain, $secure, $http_only);
-		}
-
 		return setcookie($name, "", array('expires' => -86400, 'path' => $path, 'domain' => $domain, 'samesite' => $same_site, 'secure' => $secure,'httponly' => $http_only));
 	}
 }

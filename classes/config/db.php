@@ -79,7 +79,7 @@ class Config_Db implements Config_Interface
 		// did we succeed?
 		if ($result->count())
 		{
-			empty($result[0]['config']) or $config = unserialize($this->parse_vars($result[0]['config']));
+			empty($result[0]['config']) or $config = $this->parse_config_vars(unserialize($result[0]['config']));
 		}
 
 		return $config;
@@ -102,6 +102,15 @@ class Config_Db implements Config_Interface
 	 * @param   string  $string  String to parse
 	 * @return  string
 	 */
+	private function parse_config_vars($value)
+	{
+		if (is_array($value))
+		{
+			return array_map(array($this, 'parse_config_vars'), $value);
+		}
+		return is_string($value) ? $this->parse_vars($value) : $value;
+	}
+
 	protected function parse_vars($string)
 	{
 		foreach ($this->vars as $var => $val)

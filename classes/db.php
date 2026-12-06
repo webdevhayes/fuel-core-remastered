@@ -98,7 +98,7 @@ class DB
 	public static function select($args = null)
 	{
 		$db = \Database_Connection::instance();
-		return $db->select(func_get_args())->use_read_replica((string) $db);
+		return $db->select(func_get_args())->use_read_replica(\Config::get('db.active'));
 	}
 
 	/**
@@ -119,7 +119,7 @@ class DB
 		}
 
 		$db = \Database_Connection::instance();
-		return $db->select($columns)->use_read_replica((string) $db);
+		return $db->select($columns)->use_read_replica(\Config::get('db.active'));
 	}
 
 	/**

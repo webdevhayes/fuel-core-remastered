@@ -314,7 +314,7 @@ class Upload
 		if (static::$with_ftp = \Ftp::forge($config, $connect))
 		{
 			// if we have an ftp object, activate the move callback
-			static::$upload->setConfig('moveCallback', '\\Upload\\move_callback');
+			static::$upload->setConfig('moveCallback', '\\Upload::move_callback');
 		}
 		else
 		{

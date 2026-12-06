@@ -331,9 +331,11 @@ class Response
 
 			foreach ($this->headers as $name => $value)
 			{
+				$replace = true;
 				// Parse non-replace headers
 				if (is_int($name) and is_array($value))
 				{
+					$replace = false;
 					 isset($value[0]) and $name = $value[0];
 					 isset($value[1]) and $value = $value[1];
 				}
@@ -342,7 +344,7 @@ class Response
 				is_string($name) and $value = "{$name}: {$value}";
 
 				// Send it
-				header($value, true);
+				header($value, $replace);
 			}
 			return true;
 		}

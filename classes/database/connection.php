@@ -57,7 +57,7 @@ abstract class Database_Connection
 		// A transaction (or an opt-in read-after-write pin) always wins.
 		$pinned = isset(static::$instances[$name]) && static::$instances[$name]->read_consistency_pinned();
 		$readonly = isset(static::$instances[$name])
-			? static::$instances[$name]->_config['readonly']
+			? (static::$instances[$name]->_config['readonly'] ?? false)
 			: ($config['readonly'] ?? \Config::get('db.'.$name.'.readonly', false));
 		if ( ! $writable and ! $pinned and $readonly)
 		{

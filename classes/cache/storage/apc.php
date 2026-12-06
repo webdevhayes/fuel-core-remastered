@@ -83,7 +83,7 @@ class Cache_Storage_Apc extends \Cache_Storage_Driver
 	public function delete_all($section)
 	{
 		// determine the section index name
-		$section = empty($section) ? '' : '.'.$section;
+		$section = $section === null || $section === '' ? '' : $this->config['cache_id'].'.'.$section;
 
 		// get the directory index
 		$index = apc_fetch($this->config['cache_id'].'__DIR__');
@@ -93,7 +93,10 @@ class Cache_Storage_Apc extends \Cache_Storage_Driver
 			// limit the delete if we have a valid section
 			if ( ! empty($section))
 			{
-				$dirs = in_array($section, $index) ? array($section) : array();
+				$dirs = array_filter($index, function ($dir) use ($section)
+				{
+					return $dir === $section || strpos($dir, $section.'.') === 0;
+				});
 			}
 			else
 			{
@@ -238,9 +241,6 @@ class Cache_Storage_Apc extends \Cache_Storage_Driver
 					$value = null;
 				}
 			break;
-
-			default:
-			break;
 		}
 
 		return $value;
@@ -327,6 +327,7 @@ class Cache_Storage_Apc extends \Cache_Storage_Driver
 		list($identifier, $sections, $index) = $this->_get_index();
 
 		// store the key in the index and write the index back
+		$index = is_array($index) ? $index : array();
 		$index[$identifier] = array($key, $this->created);
 		apc_store($this->config['cache_id'].$sections, array_merge($index, array($identifier => array($key, $this->created))), 0);
 

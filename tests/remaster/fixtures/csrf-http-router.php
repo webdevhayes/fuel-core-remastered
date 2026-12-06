@@ -1,5 +1,18 @@
 <?php
 /** Synthetic application: production bootstrap and real session drivers. */
+$coveragePath = getenv('FUEL_CSRF_COVERAGE_PATH');
+if ($coveragePath)
+{
+    xdebug_start_code_coverage(XDEBUG_CC_UNUSED);
+    // Queue the export after production shutdown/session callbacks, so their
+    // actual work is measured too. The directory belongs to this test process.
+    register_shutdown_function(static function () use ($coveragePath) {
+        register_shutdown_function(static function () use ($coveragePath) {
+            file_put_contents($coveragePath.'/'.bin2hex(random_bytes(8)).'.cov', serialize(xdebug_get_code_coverage()));
+            xdebug_stop_code_coverage();
+        });
+    });
+}
 error_reporting(E_ALL);
 ini_set('display_errors', '1');
 define('COREPATH', dirname(__DIR__, 3).DIRECTORY_SEPARATOR);

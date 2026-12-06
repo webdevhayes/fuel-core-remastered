@@ -306,7 +306,9 @@ class Form
 	 */
 	protected static function attr_to_string($attr)
 	{
-		return static::$instance->attr_to_string($attr);
+		return \Closure::bind(function () use ($attr) {
+			return $this->attr_to_string($attr);
+		}, static::$instance, Form_Instance::class)();
 	}
 
 }

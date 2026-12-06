@@ -168,7 +168,7 @@ class Migrate
 			}
 			else
 			{
-				throw new \UnexpectedValueException('Could not determine a valid version from '.$current.'.');
+				throw new \UnexpectedValueException('Could not determine a valid version from '.end($current).'.');
 			}
 		}
 

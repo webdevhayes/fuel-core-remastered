@@ -139,20 +139,20 @@ class Image_Imagick extends \Image_Driver
 
 		$list = array();
 		if (!$tl) {
-			$list = array('x' => 0, 'y' => 0);
+			$list[] = array('x' => 0, 'y' => 0);
 		}
 		if (!$tr) {
-			$list = array('x' => $sizes->width_half, 'y' => 0);
+			$list[] = array('x' => $sizes->width_half, 'y' => 0);
 		}
 		if (!$bl) {
-			$list = array('x' => 0, 'y' => $sizes->height_half);
+			$list[] = array('x' => 0, 'y' => $sizes->height_half);
 		}
 		if (!$br) {
-			$list = array('x' => $sizes->width_half, 'y' => $sizes->height_half);
+			$list[] = array('x' => $sizes->width_half, 'y' => $sizes->height_half);
 		}
 
 		foreach($list as $index => $element) {
-			$image = $this->imagick->clone();
+			$image = clone $this->imagick;
 			$image->cropImage($sizes->width_half, $sizes->height_half, $element['x'], $element['y']);
 			$list[$index]['image'] = $image;
 		}
@@ -206,7 +206,7 @@ class Image_Imagick extends \Image_Driver
 			$this->imagick->setImageFormat($filetype);
 		}
 
-		if($this->imagick->getImageFormat() == 'jpeg' and $this->config['quality'] != 100)
+		if(strtolower($this->imagick->getImageFormat()) == 'jpeg' and $this->config['quality'] != 100)
 		{
 			$this->imagick->setImageCompression(\Imagick::COMPRESSION_JPEG);
 			$this->imagick->setImageCompressionQuality($this->config['quality']);
@@ -240,7 +240,7 @@ class Image_Imagick extends \Image_Driver
 			$this->imagick->setImageFormat($filetype);
 		}
 
-		if($this->imagick->getImageFormat() == 'jpeg' and $this->config['quality'] != 100)
+		if(strtolower($this->imagick->getImageFormat()) == 'jpeg' and $this->config['quality'] != 100)
 		{
 			$this->imagick->setImageCompression(\Imagick::COMPRESSION_JPEG);
 			$this->imagick->setImageCompressionQuality($this->config['quality']);

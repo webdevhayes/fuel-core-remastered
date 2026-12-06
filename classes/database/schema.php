@@ -436,7 +436,7 @@ abstract class Database_Schema
 			$sql .= " REFERENCES ".$this->_connection->quote_identifier($this->_connection->table_prefix($definition['reference']['table'])).' (';
 			if (is_array($definition['reference']['column']))
 			{
-				$sql .= implode(', ', $this->_connection->quote_identifier($definition['reference']['column']));
+				$sql .= implode(', ', array_map(array($this->_connection, 'quote_identifier'), $definition['reference']['column']));
 			}
 			else
 			{

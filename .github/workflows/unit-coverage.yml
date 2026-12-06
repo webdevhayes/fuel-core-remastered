@@ -2,7 +2,7 @@ name: Fuel unit coverage
 on:
   workflow_dispatch:
   push:
-    branches: ['1.9/develop', 'codex/coverage-sqlite-round4']
+    branches: ['1.9/develop', 'codex/coverage-*']
 concurrency:
   group: fuel-coverage-${{ github.ref }}
   cancel-in-progress: true
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   coverage:
-    if: github.actor == 'webdevhayes' && (github.ref == 'refs/heads/1.9/develop' || github.ref == 'refs/heads/codex/coverage-sqlite-round4')
+    if: github.actor == 'webdevhayes' && (github.ref == 'refs/heads/1.9/develop' || startsWith(github.ref, 'refs/heads/codex/coverage-'))
     runs-on: [self-hosted, linux, ARM64, fuel-ci]
     timeout-minutes: 30
     services:
@@ -51,8 +51,14 @@ jobs:
           php -v
           composer --version
           php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
+          php -r 'foreach (["en_US.UTF-8", "de_DE.UTF-8"] as $locale) { if (setlocale(LC_MONETARY, $locale) === false) { fwrite(STDERR, "Required monetary locale unavailable: ".$locale.PHP_EOL); exit(1); } }'
       - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist
+        run: |
+          composer install --no-interaction --prefer-dist
+          dependency_ref=1.9/develop
+          if [[ "$GITHUB_REF_NAME" == codex/coverage-* ]]; then dependency_ref="$GITHUB_REF_NAME"; fi
+          git clone --depth 1 --branch "$dependency_ref" https://github.com/webdevhayes/fuel-orm-remastered.git "$RUNNER_TEMP/fuel-orm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "FUEL_ORM_PATH=$RUNNER_TEMP/fuel-orm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
       - name: Run tests and coverage
         env:
           XDEBUG_MODE: coverage
@@ -69,11 +75,11 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p coverage
-          php vendor/bin/phpunit -c phpunit.remaster.xml --display-skipped --coverage-text --coverage-clover coverage/clover.xml --log-junit coverage/junit.xml | tee coverage/summary.txt
-      - name: Enforce baseline line coverage
+          php -d pcov.enabled=0 vendor/bin/phpunit -c phpunit.remaster.xml --display-skipped --fail-on-skipped --fail-on-warning --fail-on-risky --fail-on-deprecation --fail-on-phpunit-deprecation --coverage-text --coverage-clover coverage/clover.xml --log-junit coverage/junit.xml | tee coverage/summary.txt
+      - name: Enforce exact full line coverage
         if: always()
         run: |
-          php -r '$x = simplexml_load_file("coverage/clover.xml"); if (!$x || !isset($x->project->metrics)) exit(1); $m = $x->project->metrics; $total = (int)$m["statements"]; $covered = (int)$m["coveredstatements"]; if (!$total) exit(1); $actual = 100 * $covered / $total; printf("Line coverage: %.2f%%; minimum: %.2f%%\n", $actual, 3350/100); exit(round($actual * 100) < 3350 ? 1 : 0);'
+          php scripts/check-coverage.php coverage/clover.xml
       - name: Publish summary
         if: always()
         run: |
@@ -87,3 +93,6 @@ jobs:
           path: coverage/
           retention-days: 3
           if-no-files-found: warn
+      - name: Clean temporary integration packages
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/fuel-orm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

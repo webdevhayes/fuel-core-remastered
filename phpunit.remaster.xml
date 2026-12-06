@@ -22,6 +22,7 @@
             <file>bootstrap_autoload.php</file>
         </include>
     </source>
+    <coverage includeUncoveredFiles="true" disableCodeCoverageIgnore="true"/>
     <php>
         <ini name="error_reporting" value="-1"/>
         <ini name="display_errors" value="1"/>

@@ -200,7 +200,8 @@ class Database_Query_Builder_Join extends \Database_Query_Builder
 				if (end($conditions) == '(')
 				{
 					// Update the chain type
-					$conditions[key($conditions)] = ' '.$chaining.' (';
+					$index = key($conditions);
+					$conditions[$index] = ($index === 0 or $conditions[$index - 1] === '(') ? '(' : ' '.$chaining.' (';
 				}
 				else
 				{
@@ -220,7 +221,7 @@ class Database_Query_Builder_Join extends \Database_Query_Builder
 		}
 
 		// remove the first chain type
-		array_shift($conditions);
+		if (reset($conditions) !== '(') array_shift($conditions);
 
 		// if there are conditions, concat the conditions "... AND ..." and glue them on...
 		empty($conditions) or $sql .= ' ON ('.implode('', $conditions).')';

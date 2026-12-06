@@ -86,14 +86,7 @@ class Image_Gd extends \Image_Driver
 		$bgcolor = $this->config['bgcolor'] !== null ? $this->config['bgcolor'] : '#000';
 		$color = $this->create_color($this->image_data, $bgcolor, 100);
 
-		if (version_compare(phpversion(), '8.3', '>='))
-		{
-			$this->image_data = imagerotate($this->image_data, $degrees, $color);
-		}
-		else
-		{
-			$this->image_data = imagerotate($this->image_data, $degrees, $color, false);
-		}
+		$this->image_data = imagerotate($this->image_data, $degrees, $color);
 	}
 
 	protected function _watermark($filename, $position, $padding = array(5,5))
@@ -221,7 +214,7 @@ class Image_Gd extends \Image_Driver
 		}
 
 		$masksizes->width > $sizes->width and $masksizes->width = $sizes->width;
-		$masksizes->height > $sizes->width and $masksizes->height = $sizes->height;
+		$masksizes->height > $sizes->height and $masksizes->height = $sizes->height;
 
 		// Loop through all the pixels
 		for ($x = 0; $x < $masksizes->width; $x++)
@@ -236,20 +229,8 @@ class Image_Gd extends \Image_Driver
 					continue;
 				}
 
-				if ($maskalpha == 0)
-				{
-					$ourcolor = array(
-						'red' => 0,
-						'green' => 0,
-						'blue' => 0,
-						'alpha' => 0,
-					);
-				}
-				else
-				{
-					$ourcolor = imagecolorat($this->image_data, $x, $y);
-					$ourcolor = imagecolorsforindex($this->image_data, $ourcolor);
-				}
+				$ourcolor = imagecolorat($this->image_data, $x, $y);
+				$ourcolor = imagecolorsforindex($this->image_data, $ourcolor);
 
 				$ouralpha = 127 - $ourcolor['alpha'];
 				if ($ouralpha == 0)
@@ -304,7 +285,7 @@ class Image_Gd extends \Image_Driver
 
 				// Now set the color
 				$shade = (($red*0.299)+($green*0.587)+($blue*0.114));
-				imagesetpixel($this->image_data, $x, $y, $bwpalette[$shade]);
+				imagesetpixel($this->image_data, $x, $y, $bwpalette[(int) $shade]);
 			}
 		}
 	}
@@ -454,12 +435,6 @@ class Image_Gd extends \Image_Driver
 		imagesavealpha($image, true);
 		if ($this->image_extension == 'gif' or $this->image_extension == 'png')
 		{
-			// Get the current transparent color if possible...
-			$transcolor = imagecolortransparent($image);
-			if ($transcolor > 0)
-			{
-				$color = $transcolor;
-			}
 			imagecolortransparent($image, $color);
 		}
 		// Set the blending mode to false, add the bgcolor, then switch it back.
@@ -513,23 +488,16 @@ class Image_Gd extends \Image_Driver
 					$fromCirc = $dist - $radius;
 					if ($fromCirc > 0)
 					{
-						if ($fromCirc == 0)
-						{
-							imagesetpixel($image, $x + $offsetX, $y + $offsetY, $transparent);
-						}
-						else
-						{
-							// Get color information from this spot on the image
-							$rgba = imagecolorat($image, $x + $offsetX, $y + $offsetY);
-							$tmpColor = imagecolorallocatealpha(
-								$image,
-								($rgba >> 16) & 0xFF, // Red
-								($rgba >> 8) & 0xFF, // Green
-								$rgba & 0xFF, // Blue
-								(127 - (($rgba >> 24) & 0xFF)) * ($fromCirc / $antialias) // Alpha
-							);
-							imagesetpixel($image, $x + $offsetX, $y + $offsetY, $tmpColor);
-						}
+						// Get color information from this spot on the image
+						$rgba = imagecolorat($image, $x + $offsetX, $y + $offsetY);
+						$tmpColor = imagecolorallocatealpha(
+							$image,
+							($rgba >> 16) & 0xFF, // Red
+							($rgba >> 8) & 0xFF, // Green
+							$rgba & 0xFF, // Blue
+							(int) ((127 - (($rgba >> 24) & 0xFF)) * ($fromCirc / $antialias)) // Alpha
+						);
+						imagesetpixel($image, $x + $offsetX, $y + $offsetY, $tmpColor);
 					}
 				}
 				else

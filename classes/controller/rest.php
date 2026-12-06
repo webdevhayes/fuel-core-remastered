@@ -305,6 +305,7 @@ abstract class Controller_Rest extends \Controller
 			$next_is_quality = false;
 			foreach ($fragments as $fragment)
 			{
+				$fragment = trim((string) $fragment);
 				$quality = 1;
 				// Skip the fragment if it is a quality score
 				if ($next_is_quality)
@@ -316,7 +317,7 @@ abstract class Controller_Rest extends \Controller
 				// If next fragment exists and is a quality score, set the quality score
 				elseif ($fragments->hasNext())
 				{
-					$next = $fragments->getInnerIterator()->current();
+					$next = trim((string) $fragments->getInnerIterator()->current());
 					if (strpos($next, 'q=') === 0)
 					{
 						list($key, $quality) = explode('=', $next);
@@ -480,6 +481,8 @@ abstract class Controller_Rest extends \Controller
 		}
 
 		// We need to retrieve authentication informations from the $digest_string variable
+		$digest_string = preg_replace('/^Digest\s+/i', '', $digest_string);
+		$digest = array();
 		$digest_params = explode(',', $digest_string);
 		foreach ($digest_params as $digest_param)
 		{
@@ -491,7 +494,8 @@ abstract class Controller_Rest extends \Controller
 		}
 
 		// if no username, or an invalid username found, re-authenticate
-		if ( ! array_key_exists('username', $digest) or ! static::_check_login($digest['username']))
+		if (array_diff(array('username', 'uri', 'nonce', 'nc', 'cnonce', 'qop', 'response'), array_keys($digest))
+			or ! static::_check_login($digest['username']))
 		{
 			static::_force_login($uniqid);
 			return false;

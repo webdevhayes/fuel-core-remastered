@@ -245,7 +245,7 @@ class Session_Redis extends \Session_Driver
 			// filter out any driver config
 			if (!is_array($item))
 			{
-				switch ($item)
+				switch ($name)
 				{
 					case 'cookie_name':
 						if ( empty($item) or ! is_string($item))
@@ -256,7 +256,7 @@ class Session_Redis extends \Session_Driver
 
 					case 'database':
 						// do we have a servers config
-						if ( empty($item) or ! is_array($item))
+						if ( empty($item) or ! is_string($item))
 						{
 							$item = 'default';
 						}

@@ -95,6 +95,7 @@ abstract class Request_Driver
 		'xml' => 'application/xml',
 		'json' => 'application/json',
 		'serialize' => 'application/vnd.php.serialized',
+		'serialized' => 'application/vnd.php.serialized',
 		'php' => 'text/plain',
 		'csv' => 'text/csv',
 	);

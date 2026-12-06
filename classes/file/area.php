@@ -164,12 +164,6 @@ class File_Area
 			throw new \OutsideAreaException('File operation not allowed: given path is outside the basedir for this area.');
 		}
 
-		// check file extension
-		if ( ! empty(static::$extensions) && array_key_exists($pathinfo['extension'], static::$extensions))
-		{
-			throw new \FileAccessException('File operation not allowed: disallowed file extension.');
-		}
-
 		return $pathinfo['dirname'].DS.$pathinfo['basename'];
 	}
 

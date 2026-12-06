@@ -48,6 +48,7 @@ class Database_Sqlsrv_Builder_Select extends \Database_Query_Builder_Select
 		if (empty($this->_select))
 		{
 			// Select all columns if none given
+			$query .= '*';
 		}
 		else
 		{

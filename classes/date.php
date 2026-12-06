@@ -355,15 +355,6 @@ class Date
 
 	public static function strptime($input, $format)
 	{
-		if (function_exists('strptime') and version_compare(PHP_VERSION, '8.1.0', '<'))
-		{
-			// we support timezones, the original strptime() doesn't.
-			if (strpos($format, '%z') === false and strpos($format, '%Z') === false)
-			{
-				return strptime($input, $format);
-			}
-		}
-
 		// convert the format string from glibc to date format (where possible)
 		$new_format = static::_strtr($format);
 
