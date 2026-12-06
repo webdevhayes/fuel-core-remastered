@@ -489,7 +489,7 @@ class Arr
 		// force a valid mode value
 		if ($mode != ARRAY_FILTER_USE_KEY and $mode != ARRAY_FILTER_USE_BOTH)
 		{
-			$mode = ARRAY_FILTER_USE_KEY;
+			$mode = 0;
 		}
 
 		foreach ($array as &$value)
