@@ -566,81 +566,17 @@ class Format
 	 */
 	protected static function pretty_json($data)
 	{
-		$json = json_encode($data, \Config::get('format.json.encode.options', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP));
+		$json = json_encode($data, \Config::get('format.json.encode.options', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) | JSON_PRETTY_PRINT);
 
-		if ( ! $json)
+		if ($json === false)
 		{
 			return false;
 		}
 
-		$tab = "\t";
-		$newline = "\n";
-		$new_json = "";
-		$indent_level = 0;
-		$in_string = false;
-		$len = strlen($json);
-
-		for ($c = 0; $c < $len; $c++)
-		{
-			$char = $json[$c];
-			switch($char)
-			{
-				case '{':
-				case '[':
-					if ( ! $in_string)
-					{
-						$new_json .= $char.$newline.str_repeat($tab, $indent_level+1);
-						$indent_level++;
-					}
-					else
-					{
-						$new_json .= $char;
-					}
-					break;
-				case '}':
-				case ']':
-					if ( ! $in_string)
-					{
-						$indent_level--;
-						$new_json .= $newline.str_repeat($tab, $indent_level).$char;
-					}
-					else
-					{
-						$new_json .= $char;
-					}
-					break;
-				case ',':
-					if ( ! $in_string)
-					{
-						$new_json .= ','.$newline.str_repeat($tab, $indent_level);
-					}
-					else
-					{
-						$new_json .= $char;
-					}
-					break;
-				case ':':
-					if ( ! $in_string)
-					{
-						$new_json .= ': ';
-					}
-					else
-					{
-						$new_json .= $char;
-					}
-					break;
-				case '"':
-					if ($c > 0 and $json[$c-1] !== '\\')
-					{
-						$in_string = ! $in_string;
-					}
-				default:
-					$new_json .= $char;
-					break;
-			}
-		}
-
-		return $new_json;
+		// Preserve the historical tab indentation without altering string contents.
+		return preg_replace_callback('/^( +)/m', static function($matches) {
+			return str_repeat("\t", intdiv(strlen($matches[1]), 4));
+		}, $json);
 	}
 
 	/**
