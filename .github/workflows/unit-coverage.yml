@@ -51,7 +51,8 @@ jobs:
           php -v
           composer --version
           php -r 'exit(extension_loaded("xdebug") ? 0 : 1);'
-          php -r 'foreach (["en_US.UTF-8", "de_DE.UTF-8"] as $locale) { if (setlocale(LC_MONETARY, $locale) === false) { fwrite(STDERR, "Required monetary locale unavailable: ".$locale.PHP_EOL); exit(1); } }'
+          php -m
+          bash scripts/prepare-coverage-locales.sh "$RUNNER_TEMP/fuel-locales-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Install dependencies
         run: |
           composer install --no-interaction --prefer-dist
@@ -95,4 +96,4 @@ jobs:
           if-no-files-found: warn
       - name: Clean temporary integration packages
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/fuel-orm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        run: rm -rf -- "$RUNNER_TEMP/fuel-orm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/fuel-locales-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
