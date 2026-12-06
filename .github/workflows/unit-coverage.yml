@@ -2,7 +2,7 @@ name: Fuel unit coverage
 on:
   workflow_dispatch:
   push:
-    branches: ['1.9/develop', 'codex/coverage-sqlite-round4']
+    branches: ['1.9/develop', 'codex/coverage-filter-round5']
 concurrency:
   group: fuel-coverage-${{ github.ref }}
   cancel-in-progress: true
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   coverage:
-    if: github.actor == 'webdevhayes' && (github.ref == 'refs/heads/1.9/develop' || github.ref == 'refs/heads/codex/coverage-sqlite-round4')
+    if: github.actor == 'webdevhayes' && (github.ref == 'refs/heads/1.9/develop' || github.ref == 'refs/heads/codex/coverage-filter-round5')
     runs-on: [self-hosted, linux, ARM64, fuel-ci]
     timeout-minutes: 30
     services:
