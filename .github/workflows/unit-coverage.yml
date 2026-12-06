@@ -13,6 +13,35 @@ jobs:
     if: github.actor == 'webdevhayes' && github.ref == 'refs/heads/1.9/develop'
     runs-on: [self-hosted, linux, ARM64, fuel-ci]
     timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: fuel-test-root
+          MYSQL_DATABASE: fuel_test
+          MYSQL_USER: fuel_test
+          MYSQL_PASSWORD: fuel_test
+        ports:
+          - 3306/tcp
+        options: --health-cmd="mysqladmin ping -h localhost --silent" --health-interval=5s --health-timeout=5s --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: fuel_test
+          POSTGRES_USER: fuel_test
+          POSTGRES_PASSWORD: fuel_test
+        ports:
+          - 5432/tcp
+        options: --health-cmd="pg_isready -U fuel_test -d fuel_test" --health-interval=5s --health-timeout=5s --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=5s --health-retries=20
+      memcached:
+        image: memcached:1.6-alpine
+        ports:
+          - 11211/tcp
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +56,16 @@ jobs:
       - name: Run tests and coverage
         env:
           XDEBUG_MODE: coverage
+          FUEL_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=fuel_test
+          FUEL_TEST_MYSQL_USER: fuel_test
+          FUEL_TEST_MYSQL_PASSWORD: fuel_test
+          FUEL_TEST_PGSQL_DSN: pgsql:host=127.0.0.1;port=${{ job.services.postgres.ports[5432] }};dbname=fuel_test
+          FUEL_TEST_PGSQL_USER: fuel_test
+          FUEL_TEST_PGSQL_PASSWORD: fuel_test
+          FUEL_TEST_REDIS_HOST: 127.0.0.1
+          FUEL_TEST_REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+          FUEL_TEST_MEMCACHED_HOST: 127.0.0.1
+          FUEL_TEST_MEMCACHED_PORT: ${{ job.services.memcached.ports[11211] }}
         run: |
           set -o pipefail
           mkdir -p coverage
