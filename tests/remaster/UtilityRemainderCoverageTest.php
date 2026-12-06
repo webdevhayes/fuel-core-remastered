@@ -140,6 +140,7 @@ final class UtilityRemainderCoverageTest extends TestCase
     }
     public function testStrftimeSupportsPaddedFieldsWeekNumbersEscapesAndDateObjects(): void
     {
+        self::assertNotFalse(setlocale(LC_TIME, 'en_US.UTF-8', 'en_US.utf8'));
         $date = new \DateTimeImmutable('2020-01-02 03:04:05', new \DateTimeZone('UTC'));
         self::assertSame(' 2|002|00|00|20|20| 3| 3|2020|2020|03|04|05', \Date::strftime('%e|%j|%U|%W|%C|%g|%k|%l|%G|%Y|%H|%M|%S', $date));
         self::assertSame("line\n\t%", \Date::strftime('line%n%t%%', $date));

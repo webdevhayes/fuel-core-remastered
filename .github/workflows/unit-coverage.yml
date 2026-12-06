@@ -46,6 +46,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install required PHP integrations
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bz2, imagick, soap, pdo_sqlsrv
+          coverage: xdebug
+          tools: none
+        env:
+          runner: self-hosted
+          update: 'false'
+          fail-fast: 'true'
       - name: Check runtime
         run: |
           php -v
