@@ -63,7 +63,7 @@ final class SmallApiLifecycleCoverageTest extends TestCase
         try {
             $ready=false;for($attempt=0;$attempt<100;$attempt++){if($probe=@stream_socket_client('tcp://'.$address,$errno,$error,0.05)){fclose($probe);$ready=true;break;}usleep(10000);}self::assertTrue($ready);
             $body=file_get_contents('http://'.$address.'/');self::assertSame(['plain'=>true,'modern'=>true,'delete'=>true,'removed'=>true],json_decode($body,true,512,JSON_THROW_ON_ERROR));
-            $headers=implode("\n",$http_response_header);self::assertStringContainsString('small_plain=plain;',$headers);self::assertStringContainsString('small_modern=modern;',$headers);self::assertStringContainsString('path=/scope; secure; HttpOnly; SameSite=Strict',$headers);self::assertStringContainsString('small_delete=deleted;',$headers);self::assertStringContainsString('SameSite=Lax',$headers);
+            $headers=implode("\n",http_get_last_response_headers());self::assertStringContainsString('small_plain=plain;',$headers);self::assertStringContainsString('small_modern=modern;',$headers);self::assertStringContainsString('path=/scope; secure; HttpOnly; SameSite=Strict',$headers);self::assertStringContainsString('small_delete=deleted;',$headers);self::assertStringContainsString('SameSite=Lax',$headers);
             if($active){$raw=unserialize(file_get_contents($report),['allowed_classes'=>false]);\PHPUnit\Runner\CodeCoverage::instance()->codeCoverage()->append(\SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData::fromLineCoverage($raw),self::class.'::native-cookie');}
         }finally{proc_terminate($process);proc_close($process);foreach(glob($report.'*') as $file)unlink($file);}
     }

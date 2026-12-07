@@ -53,6 +53,58 @@ Tests that isolate process-local caches launch a PHP child process. Its binary,
 extensions and configuration must be available too. When using a custom runtime,
 export `PHPRC` to its configuration file as needed.
 
+## Continuous PHP compatibility
+
+All seven remastered repositories have a `PHP compatibility` workflow at
+`.github/workflows/php-compatibility.yml`. Each push to the default development
+branch or a `codex/**` branch, pull request to the default branch, and manual
+run selects PHP **8.4, 8.5 and 8.6** explicitly on disposable Ubuntu runners.
+Every version is required, with independent execution after another version
+fails. The jobs verify the interpreter version, validate Composer metadata,
+check dependency platform requirements, lint PHP, and run the remaster tests.
+Warnings, PHP deprecations and PHPUnit deprecations fail the run. JUnit artifacts
+are retained separately for each PHP version for up to seven days, subject to
+repository retention policy. Existing
+self-hosted coverage jobs and their coverage thresholds remain in place.
+
+Core configures disposable MySQL 8.4, PostgreSQL 17, Redis 7 and Memcached 1.6
+services for its backend tests. Redis uses Fuel's bundled client. The PHP 8.6
+Memcached extension is built from the same pinned upstream compatibility
+revision documented in [modern runtime verification](remaster-modern-runtime.md).
+The job checks required extensions before running tests, then runs all real
+companion acceptance groups and the fresh Composer consumer verifier.
+
+The other package jobs test their own checkout against core's `1.9/develop`
+branch. Core's acceptance run checks the five companions at `1.9/develop`.
+Starter's job installs those six local package checkouts using Composer path
+repositories, executes the installation hook, and runs `php tests/RuntimeSmoke.php`
+to exercise the real front controller's home page, named greeting and 404.
+It provides the starter's configured `en_US` locale first. Companion changes
+must reach their development branches before core/starter CI can verify them
+together; these jobs do not guess matching branches in other repositories.
+
+### Verification on 7 December 2026
+
+The initial suites, before integrating the newer upstream coverage work, passed
+in unprivileged Linux containers with PHPUnit 13.5.1,
+real MySQL, PostgreSQL, Redis and Memcached services, and Node.js:
+
+| PHP | Tests across seven repositories | Assertions | Failures / errors / diagnostics / skips |
+| --- | ---: | ---: | --- |
+| 8.5.13 | 4,858 | 14,641 | 0 |
+| 8.6.0 | 4,858 | 14,641 | 0 |
+
+Each runtime also passed all 175 companion feature checks, the fresh consumer
+installation/bootstrap/HTTP verifier, and the starter installation hook plus
+three real HTTP route checks. The PHP 8.6 run used the pinned development
+Memcached extension described above. PHP 8.4.26's local core baseline passed
+1,393 tests / 3,807 assertions with 76 service-dependent skips; that run did
+not verify the missing services. All seven manifests passed Composer validation,
+all 793 PHP files passed PHP 8.5 syntax checks, and Actionlint with ShellCheck
+passed for all seven new workflow files. The rebased suites are independently
+verified by the hosted PHP compatibility checks on each repository's PR; those
+checks report the current test counts after upstream coverage changes.
+
 ## What the bootstrap loads
 
 `tests/remaster/bootstrap.php` loads Composer dependencies, the real Fuel

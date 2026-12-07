@@ -1,0 +1,180 @@
+name: PHP compatibility
+on:
+  push:
+    branches: ['1.9/develop', 'codex/**']
+  pull_request:
+    branches: ['1.9/develop']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: php-compatibility-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compatibility:
+    name: PHP ${{ matrix.php }} compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5', '8.6']
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: fuel-test-root
+          MYSQL_DATABASE: fuel_test
+          MYSQL_USER: fuel_test
+          MYSQL_PASSWORD: fuel_test
+        ports:
+          - 3306/tcp
+        options: --health-cmd="mysqladmin ping -h localhost --silent" --health-interval=5s --health-timeout=5s --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: fuel_test
+          POSTGRES_USER: fuel_test
+          POSTGRES_PASSWORD: fuel_test
+        ports:
+          - 5432/tcp
+        options: --health-cmd="pg_isready -U fuel_test -d fuel_test" --health-interval=5s --health-timeout=5s --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=5s --health-retries=20
+      memcached:
+        image: memcached:1.6-alpine
+        ports:
+          - 11211/tcp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, curl, openssl, dom, xml, xmlwriter, simplexml, fileinfo, sodium, mysqli, pdo_mysql, pdo_pgsql, pdo_sqlite, bcmath, bz2, gd, imagick, intl, soap, zip, pdo_sqlsrv${{ matrix.php != '8.6' && ', memcached' || '' }}
+          ini-values: error_reporting=-1, display_errors=On
+          coverage: none
+          tools: composer:v2
+      # Released Memcached 3.4.0 does not compile against PHP 8.6.
+      # Keep the upstream fix reproducible; see docs/remaster-modern-runtime.md.
+      - name: Build PHP 8.6 Memcached compatibility revision
+        if: matrix.php == '8.6'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmemcached-dev zlib1g-dev
+          git clone https://github.com/php-memcached-dev/php-memcached.git "$RUNNER_TEMP/php-memcached"
+          cd "$RUNNER_TEMP/php-memcached"
+          git checkout 3c73b4f0abe5bbfbbbe686f44a8ae52fcd3e67ee
+          phpize
+          ./configure --disable-memcached-sasl
+          make -j2
+          sudo make install
+          # setup-php may already enable Memcached in its own ini file.
+          # The rebuilt module replaces that binary; enable only if needed.
+          if ! php -r 'exit(extension_loaded("memcached") ? 0 : 1);'; then
+            echo 'extension=memcached.so' | sudo tee /etc/php/8.6/mods-available/memcached.ini
+            sudo phpenmod -v 8.6 -s cli memcached
+          fi
+      - name: Require integration extensions
+        run: |
+          # Variables below belong to PHP, not the shell.
+          # shellcheck disable=SC2016
+          php -r 'foreach (["mysqli", "pdo_mysql", "pdo_pgsql", "pdo_sqlite", "memcached"] as $extension) { if (!extension_loaded($extension)) { fwrite(STDERR, "Missing $extension\n"); exit(1); } }'
+      - name: Verify selected runtime
+        env:
+          EXPECTED_PHP: ${{ matrix.php }}
+        run: |
+          php -v
+          composer --version
+          php -r 'exit(PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION === getenv("EXPECTED_PHP") ? 0 : 1);'
+      - name: Set up Node for generated JavaScript tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate package metadata
+        run: composer validate --strict
+      - name: Install test tooling
+        run: |
+          composer install --working-dir=. --no-interaction --prefer-dist
+          composer check-platform-reqs --working-dir=.
+      - name: Lint PHP source and tests
+        run: |
+          find . -type d \( -name vendor -o -name .compat -o -name .git \) -prune -o -type f -name '*.php' -print0 | xargs -0 -n 1 php -l > /tmp/fuel-php-lint.log 2>&1 || { cat /tmp/fuel-php-lint.log; exit 1; }
+      - name: Check out orm for acceptance tests
+        uses: actions/checkout@v4
+        with:
+          repository: webdevhayes/fuel-orm-remastered
+          ref: 1.9/develop
+          path: .compat/fuel-orm-remastered
+          persist-credentials: false
+      - name: Provide image tools and monetary locales
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick fonts-dejavu-core
+          sudo localedef -i en_US -f UTF-8 en_US.UTF-8
+          sudo localedef -i de_DE -f UTF-8 de_DE.UTF-8
+      - name: Run regression suite
+        env:
+          FUEL_ORM_PATH: ${{ github.workspace }}/.compat/fuel-orm-remastered
+          FUEL_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports['3306'] }};dbname=fuel_test
+          FUEL_TEST_MYSQL_USER: fuel_test
+          FUEL_TEST_MYSQL_PASSWORD: fuel_test
+          FUEL_TEST_PGSQL_DSN: pgsql:host=127.0.0.1;port=${{ job.services.postgres.ports['5432'] }};dbname=fuel_test
+          FUEL_TEST_PGSQL_USER: fuel_test
+          FUEL_TEST_PGSQL_PASSWORD: fuel_test
+          FUEL_TEST_REDIS_HOST: 127.0.0.1
+          FUEL_TEST_REDIS_PORT: ${{ job.services.redis.ports['6379'] }}
+          FUEL_TEST_MEMCACHED_HOST: 127.0.0.1
+          FUEL_TEST_MEMCACHED_PORT: ${{ job.services.memcached.ports['11211'] }}
+        run: |
+          mkdir -p test-results
+          php vendor/bin/phpunit -c phpunit.remaster.xml --no-coverage --display-skipped --fail-on-warning --fail-on-deprecation --fail-on-phpunit-deprecation --log-junit test-results/junit.xml
+      - name: Check out auth for acceptance tests
+        uses: actions/checkout@v4
+        with:
+          repository: webdevhayes/fuel-auth-remastered
+          ref: 1.9/develop
+          path: .compat/fuel-auth-remastered
+          persist-credentials: false
+      - name: Check out email for acceptance tests
+        uses: actions/checkout@v4
+        with:
+          repository: webdevhayes/fuel-email-remastered
+          ref: 1.9/develop
+          path: .compat/fuel-email-remastered
+          persist-credentials: false
+      - name: Check out oil for acceptance tests
+        uses: actions/checkout@v4
+        with:
+          repository: webdevhayes/fuel-oil-remastered
+          ref: 1.9/develop
+          path: .compat/fuel-oil-remastered
+          persist-credentials: false
+      - name: Check out parser for acceptance tests
+        uses: actions/checkout@v4
+        with:
+          repository: webdevhayes/fuel-parser-remastered
+          ref: 1.9/develop
+          path: .compat/fuel-parser-remastered
+          persist-credentials: false
+      - name: Run real companion acceptance tests
+        env:
+          FUEL_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports['3306'] }};dbname=fuel_test
+          FUEL_TEST_MYSQL_USER: fuel_test
+          FUEL_TEST_MYSQL_PASSWORD: fuel_test
+        run: php tools/verify-companions.php --forks="$GITHUB_WORKSPACE/.compat" --composer="$(command -v composer)"
+      - name: Verify fresh consumer installation and bootstrap
+        run: php tools/verify.php --forks="$GITHUB_WORKSPACE/.compat" --composer="$(command -v composer)"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-${{ matrix.php }}-test-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: warn

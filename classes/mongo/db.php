@@ -199,7 +199,6 @@ class Mongo_Db
 		{
 			$this->connection = new \MongoClient(trim($connection_string), $options);
 			$this->db = $this->connection->{$config['database']};
-			return $this;
 		}
 		catch (\MongoConnectionException $e)
 		{
