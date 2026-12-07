@@ -39,7 +39,11 @@ $written = $call('write', 3, 'session-id', '');
 $closed = $call('close', 1);
 $hasSid = $object && method_exists($callbacks[0], 'create_sid');
 $sid = $hasSid ? $callbacks[0]->create_sid() : Session::key();
-$valid = $hasSid ? $callbacks[0]->validate_sid($sid) : true;
+$valid = !$object || ($hasSid && method_exists($callbacks[0], 'validateId')
+    && $callbacks[0]->validateId($sid) && !$callbacks[0]->validateId('foreign-session-id'));
+if ($object && method_exists($callbacks[0], 'validate_sid')) {
+    $valid = $valid && $callbacks[0]->validate_sid($sid) && !$callbacks[0]->validate_sid('foreign-session-id');
+}
 $data = Session::get();
 $collected = $call('gc', 5, 3600);
 $destroyed = $call('destroy', 4, $sid);

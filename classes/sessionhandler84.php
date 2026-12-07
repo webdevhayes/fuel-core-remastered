@@ -58,5 +58,13 @@ $sessionHandler = new class() implements SessionHandlerInterface {
 	{
 		return true;
 	}
+	public function create_sid(): string
+	{
+		return \Session::key();
+	}
+	public function validateId(string $key): bool
+	{
+		return \Session::key() === $key;
+	}
 };
 session_set_save_handler($sessionHandler);
