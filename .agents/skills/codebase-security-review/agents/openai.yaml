@@ -1,4 +1,4 @@
 interface:
   display_name: "Codebase security review"
   short_description: "Evidence-based PHP and application security audits"
-  default_prompt: "Use $codebase-security-review to audit this repository and its accessible companion packages, reporting evidence, coverage, and prioritized remediation."
+  default_prompt: "Use $codebase-security-review for a defensive source review of the requested repositories, reporting redacted evidence, coverage, fixes and prioritized regression tests."

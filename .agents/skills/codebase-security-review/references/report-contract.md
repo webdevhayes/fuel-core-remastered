@@ -18,6 +18,8 @@ Use this contract for a full audit. For a narrower requested review, retain the 
 12. **Unreviewed material:** identify unavailable or unread files, components, companion applications, environments, configuration and services.
 13. **Limitations/blockers:** tool/access failures, missing policy, assumptions, offline advisories and unresolved questions; state how they affect confidence and completion.
 
+Report defensive evidence and secure acceptance criteria under the skill's defensive review scope. A verification plan need not contain an operational exploit or attack script. Record blocked checks and their effect on confidence explicitly.
+
 ## Finding record
 
 - **ID/title:** stable unique identifier and specific root cause.
