@@ -101,10 +101,6 @@ if ( ! function_exists('array_to_attr'))
 			}
 			elseif(is_bool($value))
 			{
-				if ($value === false)
-				{
-					continue;
-				}
 				$value = $property;
 			}
 
@@ -320,10 +316,7 @@ if (!function_exists('http_build_url'))
 			// join the original URL path with the new path
 			if (isset($parts['path']) && ($flags & HTTP_URL_JOIN_PATH))
 			{
-				if (isset($parse_url['path']))
-					$parse_url['path'] = rtrim(str_replace(basename($parse_url['path']), '', $parse_url['path']), '/') . '/' . ltrim($parts['path'], '/');
-				else
-					$parse_url['path'] = $parts['path'];
+				$parse_url['path'] = rtrim(str_replace(basename($parse_url['path']), '', $parse_url['path']), '/') . '/' . ltrim($parts['path'], '/');
 			}
 
 			// join the original query string with the new query string
@@ -414,104 +407,6 @@ if ( ! function_exists('tempdir'))
 	}
 }
 
-/**
- * Faster equivalent of call_user_func_array
- */
-if ( ! function_exists('call_fuel_func_array'))
-{
-	function call_fuel_func_array($callback, array $args)
-	{
-		// deal with "class::method" syntax
-		if (is_string($callback) and strpos($callback, '::') !== false)
-		{
-			$callback = explode('::', $callback);
-		}
-
-		// if an array is passed, extract the object and method to call
-		if (is_array($callback) and isset($callback[1]) and is_object($callback[0]))
-		{
-			// make sure our arguments array is indexed
-			if ($count = count($args))
-			{
-				$args = array_values($args);
-			}
-
-			list($instance, $method) = $callback;
-
-			// calling the method directly is faster then call_user_func_array() !
-			switch ($count)
-			{
-				case 0:
-					return $instance->$method();
-
-				case 1:
-					return $instance->$method($args[0]);
-
-				case 2:
-					return $instance->$method($args[0], $args[1]);
-
-				case 3:
-					return $instance->$method($args[0], $args[1], $args[2]);
-
-				case 4:
-					return $instance->$method($args[0], $args[1], $args[2], $args[3]);
-			}
-		}
-
-		elseif (is_array($callback) and isset($callback[1]) and is_string($callback[0]))
-		{
-			list($class, $method) = $callback;
-			$class = '\\'.ltrim($class, '\\');
-
-			// calling the method directly is faster then call_user_func_array() !
-			switch (count($args))
-			{
-				case 0:
-					return $class::$method();
-
-				case 1:
-					return $class::$method($args[0]);
-
-				case 2:
-					return $class::$method($args[0], $args[1]);
-
-				case 3:
-					return $class::$method($args[0], $args[1], $args[2]);
-
-				case 4:
-					return $class::$method($args[0], $args[1], $args[2], $args[3]);
-			}
-		}
-
-		// if it's a string, it's a native function or a static method call
-		elseif (is_string($callback) or $callback instanceOf \Closure)
-		{
-			is_string($callback) and $callback = ltrim($callback, '\\');
-
-			// calling the method directly is faster then call_user_func_array() !
-			switch (count($args))
-			{
-				case 0:
-					return $callback();
-
-				case 1:
-					return $callback($args[0]);
-
-				case 2:
-					return $callback($args[0], $args[1]);
-
-				case 3:
-					return $callback($args[0], $args[1], $args[2]);
-
-				case 4:
-					return $callback($args[0], $args[1], $args[2], $args[3]);
-			}
-		}
-
-		// fallback, handle the old way
-		return call_user_func_array($callback, $args);
-	}
-}
 
 /**
  * hash_pbkdf2() implementation for PHP < 5.5.0
@@ -531,7 +426,7 @@ if ( ! function_exists('hash_pbkdf2'))
 	 */
 	function hash_pbkdf2($a, $p, $s, $c, $kl = 0, $r = false)
 	{
-		$hl = strlen(hash($a, null, true)); # Hash length
+		$hl = strlen(hash($a, '', true)); # Hash length
 		$kb = ceil($kl / $hl);              # Key blocks to compute
 		$dk = '';                           # Derived key
 

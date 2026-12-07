@@ -143,12 +143,7 @@ class Str
 	 */
 	public static function starts_with($str, $start, $ignore_case = false)
 	{
-		if (PHP_VERSION_ID >= 80000)
-		{
-			return $ignore_case ? str_starts_with(strtolower($str), strtolower($start)) : str_starts_with($str, $start);
-		}
-
-		return (bool) preg_match('/^'.preg_quote($start, '/').'/m'.($ignore_case ? 'i' : ''), (string) $str);
+		return $ignore_case ? str_starts_with(strtolower($str), strtolower($start)) : str_starts_with($str, $start);
 	}
 
 	/**
@@ -161,12 +156,7 @@ class Str
 	 */
 	public static function ends_with($str, $end, $ignore_case = false)
 	{
-		if (PHP_VERSION_ID >= 80000)
-		{
-			return $ignore_case ? str_ends_with(strtolower($str), strtolower($end)) : str_ends_with($str, $end);
-		}
-
-		return (bool) preg_match('/'.preg_quote($end, '/').'$/m'.($ignore_case ? 'i' : ''), $str);
+		return $ignore_case ? str_ends_with(strtolower($str), strtolower($end)) : str_ends_with($str, $end);
 	}
 
 	/**
@@ -183,14 +173,7 @@ class Str
 			$str = '';
 			for ($i=0; $i < $length; $i++)
 			{
-				if (PHP_VERSION_ID >= 70000)
-				{
-					$str .= substr($pool, random_int(0, strlen($pool) -1), 1);
-				}
-				else
-				{
-					$str .= substr($pool, mt_rand(0, strlen($pool) -1), 1);
-				}
+				$str .= substr($pool, random_int(0, strlen($pool) -1), 1);
 			}
 			return $str;
 		};

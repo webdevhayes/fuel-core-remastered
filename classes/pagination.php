@@ -304,13 +304,6 @@ class Pagination
 			$start = 1;
 		}
 
-		// make sure we don't overshoot the current page due to rounding issues
-		if ($end < $this->config['calculated_page'])
-		{
-			$start++;
-			$end++;
-		}
-
 		// make sure we don't overshoot the total
 		if ($end > $this->config['total_pages'])
 		{

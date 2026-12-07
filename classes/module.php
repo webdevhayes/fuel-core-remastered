@@ -166,6 +166,7 @@ class Module
 		// enumerate the modules on first call
 		if (is_null($modules))
 		{
+			$modules = array();
 			// loop through module paths
 			foreach (\Config::get('module_paths') as $path)
 			{
@@ -186,7 +187,7 @@ class Module
 		// unify the name
 		$module = strtolower($module);
 
-		return array_key_exists($module, $modules);
+		return in_array($module, $modules, true);
 	}
 
 	/**

@@ -149,12 +149,6 @@ class Format
 		is_null($use_cdata) and $use_cdata = \Config::get('format.xml.use_cdata', false);
 		is_null($bool_representation) and $bool_representation = \Config::get('format.xml.bool_representation', null);
 
-		// turn off compatibility mode as simple xml throws a wobbly if you don't.
-		if (ini_get('zend.ze1_compatibility_mode') == 1)
-		{
-			ini_set('zend.ze1_compatibility_mode', 0);
-		}
-
 		if ($structure == null)
 		{
 			$structure = simplexml_load_string("<?xml version='1.0' encoding='utf-8'?><$basenode />");

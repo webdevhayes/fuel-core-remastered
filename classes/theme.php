@@ -142,14 +142,7 @@ class Theme
 		$this->add_paths($this->config['paths']);
 
 		// create a unique asset instance for this theme instance...
-		if (PHP_VERSION_ID < 80000)
-		{
-			$this->asset = \Asset::forge('theme_'.spl_object_hash($this), array('paths' => array()));
-		}
-		else
-		{
-			$this->asset = \Asset::forge('theme_oid_'.strval(spl_object_id($this)), array('paths' => array()));
-		}
+		$this->asset = \Asset::forge('theme_oid_'.strval(spl_object_id($this)), array('paths' => array()));
 
 		// and set the active and the fallback theme
 		$this->active($this->config['active']);
@@ -703,7 +696,7 @@ class Theme
 
 		if ( ! $path)
 		{
-			throw new \ThemeException(sprintf('Could not find theme "%s".', $theme));
+			throw new \ThemeException(sprintf('Could not find theme "%s".', $name));
 		}
 
 		if (($file = $this->find_file($this->config['info_file_name'], array($theme))) == $this->config['info_file_name'])
@@ -932,6 +925,7 @@ class Theme
 		}
 
 		// load the theme info file
+		$path = $theme['path'];
 		if ( ! isset($theme['info']))
 		{
 			$theme['info'] = $this->load_info($theme);

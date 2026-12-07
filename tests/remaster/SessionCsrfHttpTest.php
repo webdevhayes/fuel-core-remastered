@@ -5,6 +5,8 @@ namespace Fuel\Core\Tests\Remaster;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Runner\CodeCoverage;
+use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
 
 final class SessionCsrfHttpTest extends TestCase
 {
@@ -24,12 +26,24 @@ final class SessionCsrfHttpTest extends TestCase
 			}
 			proc_close($this->server);
 		}
+		if (isset($this->app) and CodeCoverage::instance()->isActive())
+		{
+			$reports = glob($this->app.'coverage/*.cov');
+			self::assertNotEmpty($reports, 'The HTTP fixture must export real child coverage.');
+			foreach ($reports as $report)
+			{
+				$raw = unserialize(file_get_contents($report), array('allowed_classes' => false));
+				self::assertIsArray($raw);
+				CodeCoverage::instance()->codeCoverage()->append(RawCodeCoverageData::fromLineCoverage($raw), self::class.'::'.$this->nameWithDataSet());
+				unlink($report);
+			}
+		}
 	}
 
 	private function start(string $driver): void
 	{
 		$this->app = FUEL_TEST_TMP.'csrf-http-'.bin2hex(random_bytes(5)).DIRECTORY_SEPARATOR;
-		foreach (array('config', 'public', 'packages', 'sessions', 'logs') as $directory)
+		foreach (array('config', 'public', 'packages', 'sessions', 'logs', 'coverage') as $directory)
 		{
 			mkdir($this->app.$directory, 0700, true);
 		}
@@ -59,7 +73,11 @@ return $config;');
 		$this->url = 'http://'.$address;
 		$environment = getenv();
 		$environment['FUEL_CSRF_FIXTURE_APP'] = $this->app;
-		$this->server = proc_open(array(PHP_BINARY, '-S', $address, __DIR__.'/fixtures/csrf-http-router.php'), array(0 => array('pipe', 'r'), 1 => array('file', $this->app.'server.log', 'a'), 2 => array('file', $this->app.'server.log', 'a')), $this->pipes, null, $environment);
+		if (CodeCoverage::instance()->isActive())
+		{
+			$environment['FUEL_CSRF_COVERAGE_PATH'] = $this->app.'coverage';
+		}
+		$this->server = proc_open(array(PHP_BINARY, '-d', 'pcov.enabled=0', '-S', $address, __DIR__.'/fixtures/csrf-http-router.php'), array(0 => array('pipe', 'r'), 1 => array('file', $this->app.'server.log', 'a'), 2 => array('file', $this->app.'server.log', 'a')), $this->pipes, null, $environment);
 		self::assertIsResource($this->server);
 		$deadline = microtime(true) + 5;
 		do

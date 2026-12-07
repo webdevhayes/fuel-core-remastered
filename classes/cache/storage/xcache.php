@@ -83,7 +83,7 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 	public function delete_all($section)
 	{
 		// determine the section index name
-		$section = empty($section) ? '' : '.'.$section;
+		$section = $section === null || $section === '' ? '' : $this->config['cache_id'].'.'.$section;
 
 		// get the directory index
 		$index = xcache_get($this->config['cache_id'].'__DIR__');
@@ -93,7 +93,7 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 			$dirs = array();
 			foreach ($index as $dir)
 			{
-				if (strpos($dir, $section) === 0)
+				if ($section === '' || $dir === $section || strpos($dir, $section.'.') === 0)
 				{
 					$dirs[] = $dir;
 					$list = xcache_get($dir);
@@ -231,9 +231,6 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 					$value = null;
 				}
 			break;
-
-			default:
-			break;
 		}
 
 		return $value;
@@ -320,6 +317,7 @@ class Cache_Storage_Xcache extends \Cache_Storage_Driver
 		list($identifier, $sections, $index) = $this->_get_index();
 
 		// store the key in the index and write the index back
+		$index = is_array($index) ? $index : array();
 		$index[$identifier] = array($key, $this->created);
 		xcache_set($this->config['cache_id'].$sections, array_merge($index, array($identifier => array($key, $this->created))));
 

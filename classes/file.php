@@ -628,7 +628,7 @@ class File
 		{
 			throw new \InvalidPathException('Cannot rename directory: given source path "'.$path.'" is not a directory');
 		}
-		elseif ( ! file_exists($new_path))
+		elseif ( ! file_exists(rtrim($new_path, '\\/')))
 		{
 			$newpath_dirname = pathinfo($new_path, PATHINFO_DIRNAME);
 			static::create_dir($newpath_dirname, pathinfo($new_path, PATHINFO_BASENAME), fileperms($newpath_dirname) ?: 0777, $target_area);
@@ -731,7 +731,7 @@ class File
 		{
 			throw new \InvalidPathException('Cannot copy directory: given path: "'.$path.'" is not a directory');
 		}
-		elseif ( ! file_exists($new_path))
+		elseif ( ! file_exists(rtrim($new_path, '\\/')))
 		{
 			$newpath_dirname = pathinfo($new_path, PATHINFO_DIRNAME);
 			static::create_dir($newpath_dirname, pathinfo($new_path, PATHINFO_BASENAME), fileperms($newpath_dirname) ?: 0777, $target_area);
@@ -986,10 +986,7 @@ class File
 
 		$info = array_merge($info, pathinfo($info['realpath']));
 
-		if ( ! $fileinfo = new \finfo(FILEINFO_MIME, \Config::get('file.magic_file', null)))
-		{
-			throw new \InvalidArgumentException('Can not retrieve information about this file.');
-		}
+		$fileinfo = new \finfo(FILEINFO_MIME, \Config::get('file.magic_file', null));
 
 		$fileinfo = explode(';', $fileinfo->file($info['realpath']));
 

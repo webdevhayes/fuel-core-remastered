@@ -136,11 +136,6 @@ class Request_Curl extends \Request_Driver
 			}
 		}
 
-		if ( ! empty($this->headers))
-		{
-			$this->set_option(CURLOPT_HTTPHEADER, $this->get_headers());
-		}
-
 		$additional_params and $this->params = \Arr::merge($this->params, $additional_params);
 
 		if ( ! empty($this->method))
@@ -151,6 +146,11 @@ class Request_Curl extends \Request_Driver
 		else
 		{
 			$this->method_get();
+		}
+
+		if ( ! empty($this->headers))
+		{
+			$this->set_option(CURLOPT_HTTPHEADER, $this->get_headers());
 		}
 
 		$connection = $this->connection();
@@ -335,7 +335,8 @@ class Request_Curl extends \Request_Driver
 
 			// Format as PHP Serialized Array
 			case 'serialize':
-					return \Format::forge($input)->to_serialize();
+			case 'serialized':
+					return \Format::forge($input)->to_serialized();
 				break;
 
 			// Format as PHP Array

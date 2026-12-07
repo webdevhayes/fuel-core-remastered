@@ -152,6 +152,7 @@ class Package
 		// enumerate the packages on first call
 		if (is_null($packages))
 		{
+			$packages = array();
 			// loop through package paths
 			foreach (\Config::get('package_paths', array(PKGPATH)) as $path)
 			{
@@ -172,7 +173,7 @@ class Package
 		// unify the name
 		$package = strtolower($package);
 
-		return array_key_exists($package, $packages);
+		return in_array($package, $packages, true);
 	}
 
 	/**

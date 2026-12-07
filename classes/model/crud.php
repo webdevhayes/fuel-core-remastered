@@ -966,7 +966,7 @@ class Model_Crud extends \Model implements \Iterator, \ArrayAccess, \Serializabl
 	#[\ReturnTypeWillChange]
 	public function __serialize()/*: array*/
 	{
-		return $this->serialize();
+		return unserialize($this->serialize());
 	}
 
 	public function serialize()
@@ -988,7 +988,7 @@ class Model_Crud extends \Model implements \Iterator, \ArrayAccess, \Serializabl
 	#[\ReturnTypeWillChange]
 	public function __unserialize(/* array*/ $data)/*: void*/
 	{
-		$this->unserialize($data);
+		$this->unserialize(serialize($data));
 	}
 
 	public function unserialize($data)
@@ -997,7 +997,7 @@ class Model_Crud extends \Model implements \Iterator, \ArrayAccess, \Serializabl
 
 		if (isset($data['_is_new']))
 		{
-			$this->is_new = $data['_is_new'];
+			$this->_is_new = $data['_is_new'];
 			unset($data['_is_new']);
 		}
 		else

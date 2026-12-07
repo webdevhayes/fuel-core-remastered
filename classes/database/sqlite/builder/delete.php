@@ -43,12 +43,6 @@ class Database_SQLite_Builder_Delete extends \Database_Query_Builder_Delete
 			$query .= ' WHERE '.$this->_compile_conditions($db, $this->_where);
 		}
 
-		if ( ! empty($this->_order_by))
-		{
-			// Add sorting
-			$query .= ' '.$this->_compile_order_by($db, $this->_order_by);
-		}
-
 		return $query;
 	}
 }

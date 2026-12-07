@@ -70,34 +70,7 @@ class Lang_Php extends \Lang_File
         // existing file? saved? and do we need to flush the opcode cache?
         if ($file == $this->file and $return and static::$flush_needed)
         {
-			if ($this->file[0] !== '/' and ( ! isset($this->file[1]) or $this->file[1] !== ':'))
-			{
-				// locate the file
-				if ($pos = strripos($identifier, '::'))
-				{
-					// get the namespace path
-					if ($file = \Autoloader::namespace_path('\\'.ucfirst(substr($identifier, 0, $pos))))
-					{
-						// strip the namespace from the filename
-						$identifier = substr($identifier, $pos+2);
-
-						// strip the classes directory as we need the module root
-						$file = substr($file, 0, -8).'lang'.DS.$identifier;
-					}
-					else
-					{
-						// invalid namespace requested
-						return false;
-					}
-				}
-				else
-				{
-					$file = \Finder::search('lang', $identifier);
-				}
-			}
-
-			// make sure we have a fallback
-			$file or $file = APPPATH.'lang'.DS.$identifier;
+			$file = $this->file;
 
 			// flush the opcode caches that are active
 			static::$uses_opcache and opcache_invalidate($file, true);

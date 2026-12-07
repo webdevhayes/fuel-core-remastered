@@ -248,37 +248,7 @@ JS;
 		elseif (is_object($var))
 		{
 			// get the object ID
-			if (PHP_VERSION_ID >= 70200)
-			{
-				$_obj_id = spl_object_id($var);
-			}
-			else
-			{
-				// dirty hack to get the object id
-				ob_start();
-				var_dump($var);
-				$contents = ob_get_contents();
-				ob_end_clean();
-
-				// process it based on the xdebug presence and configuration
-				if (extension_loaded('xdebug') and ini_get('xdebug.overload_var_dump'))
-				{
-					if (ini_get('html_errors'))
-					{
-						preg_match('~(.*?)\)\[<i>(\d+)(.*)~', $contents, $matches);
-					}
-					else
-					{
-						preg_match('~class (.*?)#(\d+)(.*)~', $contents, $matches);
-					}
-				}
-				else
-				{
-					preg_match('~object\((.*?)#(\d+)(.*)~', $contents, $matches);
-				}
-
-				$_obj_id = isset($matches[2]) ? $matches[2] : '?';
-			}
+			$_obj_id = spl_object_id($var);
 
 			$id = 'fuel_debug_'.mt_rand();
 			$rvar = new \ReflectionObject($var);
@@ -296,10 +266,6 @@ JS;
 			$sub_return = '';
 			foreach ($rvar->getProperties() as $prop)
 			{
-				if (PHP_VERSION_ID <= 80100)
-				{
-					$prop->isPublic() or $prop->setAccessible(true);
-				}
 				if ($prop->isPrivate())
 				{
 					$scope = 'private';

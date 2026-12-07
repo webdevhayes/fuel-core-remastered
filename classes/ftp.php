@@ -332,7 +332,7 @@ class Ftp
 		if ($mode == 'auto')
 		{
 			// Get the file extension so we can set the upload type
-			$ext = pathinfo($remote_path, PATHINFO_BASENAME);
+			$ext = pathinfo($remote_path, PATHINFO_EXTENSION);
 			$mode = $this->_settype($ext);
 		}
 

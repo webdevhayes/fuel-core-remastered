@@ -441,7 +441,7 @@ class Fieldset_Field
 			{
 				if (isset($array[$k]) and is_array($array[$k]) and is_array($v))
 				{
-					$merge($array[$k], $v);
+					$merge($array[$k], $v, $merge);
 				}
 				else
 				{

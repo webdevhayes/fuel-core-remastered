@@ -764,17 +764,17 @@ class Request
 	public function add_path($path, $prefix = false)
 	{
 		// unify and verify the path
-		if ($realpath = realpath($path).DS)
+		if (($realpath = realpath($path)) !== false)
 		{
 			if ($prefix)
 			{
 				// prefix the path to the paths array
-				array_unshift($this->paths, $realpath);
+				array_unshift($this->paths, $realpath.DS);
 			}
 			else
 			{
 				// add the new path
-				$this->paths[] = $realpath;
+				$this->paths[] = $realpath.DS;
 			}
 		}
 		else

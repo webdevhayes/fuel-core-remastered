@@ -596,9 +596,12 @@ class Asset_Instance
 		foreach ($assets as $key => $asset)
 		{
 			// Prevent duplicate files in a group.
-			if (\Arr::get($this->_groups, "$group.$key.file") == $asset)
+			foreach ($this->_groups[$group] ?? array() as $entry)
 			{
-				continue;
+				if ($entry['type'] === $type and $entry['file'] === $asset)
+				{
+					continue 2;
+				}
 			}
 
 			$this->_groups[$group][] = array(

@@ -244,7 +244,10 @@ class Database_Query
 			throw new \LogicException('Replica routing requires an explicit SELECT query type.');
 		}
 		$this->set_connection($db);
-		$this->_read_connection = (string) $this->_connection;
+		// The registry key may differ from the connection object's own name.
+		$this->_read_connection = $db instanceof \Database_Connection
+			? (string) $db
+			: ($db === null ? \Config::get('db.active') : $db);
 		return $this;
 	}
 

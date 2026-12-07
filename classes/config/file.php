@@ -171,7 +171,8 @@ abstract class Config_File implements Config_Interface
 			if ($pos = strripos($this->file, '::'))
 			{
 				// get the namespace path
-				if ($path = \Autoloader::namespace_path('\\'.ucfirst(substr($this->file, 0, $pos))))
+				if ($path = \Autoloader::namespace_path('\\'.ucfirst(substr($this->file, 0, $pos)))
+					?: \Autoloader::namespace_path(ucfirst(substr($this->file, 0, $pos))))
 				{
 					// strip the namespace from the filename
 					$this->file = substr($this->file, $pos+2);

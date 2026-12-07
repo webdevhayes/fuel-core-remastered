@@ -205,7 +205,7 @@ class Fieldset
 	 */
 	public function form($instance = true)
 	{
-		if ($instance instanceof Form)
+		if ($instance instanceof Form or $instance instanceof Form_Instance)
 		{
 			$this->form = $instance;
 			return $instance;
@@ -859,7 +859,7 @@ class Fieldset
 			// store the primary key name, we need that later
 			$primary_key = reset($primary_key);
 		}
-		catch (\Exception $e)
+		catch (\Throwable $e)
 		{
 			throw new \RuntimeException('Unable to fetch the models primary key information.');
 		}

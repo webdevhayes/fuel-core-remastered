@@ -76,6 +76,8 @@ class Unzip
 	{
 		$this->_zip_file = $zip_file;
 		$this->_target_dir = $target_dir ? $target_dir : dirname($this->_zip_file);
+		$this->_target_dir = realpath($this->_target_dir) ?: $this->_target_dir;
+		$target_prefix = rtrim($this->_target_dir, '/\\').DIRECTORY_SEPARATOR;
 
 		if ( ! $files = $this->_list_files())
 		{
@@ -85,6 +87,14 @@ class Unzip
 		$file_locations = array();
 		foreach ($files as $file => $trash)
 		{
+			$normalized = str_replace('\\', '/', $file);
+			if ($preserve_filepath and (str_starts_with($normalized, '/')
+				or preg_match('/^[A-Za-z]:/', $normalized)
+				or in_array('..', explode('/', $normalized), true)
+				or str_contains($normalized, "\0")))
+			{
+				throw new \FuelException('ZIP file attempted to use the zip-slip-vulnerability. Extraction aborted.');
+			}
 			$dirname = pathinfo($file, PATHINFO_DIRNAME);
 			$extension = pathinfo($file, PATHINFO_EXTENSION);
 
@@ -111,6 +121,11 @@ class Unzip
 					$str = $str ? $str . '/' . $folder : $folder;
 					if ( ! is_dir($this->_target_dir . '/' . $str))
 					{
+						$parent = realpath(dirname($this->_target_dir . '/' . $str));
+						if ($parent !== $this->_target_dir and strpos($parent.DIRECTORY_SEPARATOR, $target_prefix) !== 0)
+						{
+							throw new \FuelException('ZIP file attempted to use the zip-slip-vulnerability. Extraction aborted.');
+						}
 						$this->set_debug('Creating folder: ' . $this->_target_dir . '/' . $str);
 
 						if ( ! @mkdir($this->_target_dir . '/' . $str))
@@ -146,7 +161,7 @@ class Unzip
 			$file_location = $this->_target_dir . '/' . ($preserve_filepath ? $file : basename($file));
 			$file_location = realpath(dirname($file_location)) . '/' . basename($file_location);
 
-			if ($file_location and strpos($file_location, $this->_target_dir) === 0)
+			if ($file_location and strpos($file_location, $target_prefix) === 0)
 			{
 				$file_locations[] = $file_location;
 				$this->_extract_file($file, $file_location);
@@ -338,10 +353,11 @@ class Unzip
 	public function close()
 	{
 		// Free the file resource
-		if ($this->fh)
+		if (is_resource($this->fh))
 		{
 			fclose($this->fh);
 		}
+		$this->fh = null;
 	}
 
 	// --------------------------------------------------------------------
