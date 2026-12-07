@@ -74,8 +74,12 @@ jobs:
           ./configure --disable-memcached-sasl
           make -j2
           sudo make install
-          echo 'extension=memcached.so' | sudo tee /etc/php/8.6/mods-available/memcached.ini
-          sudo phpenmod -v 8.6 -s cli memcached
+          # setup-php may already enable Memcached in its own ini file.
+          # The rebuilt module replaces that binary; enable only if needed.
+          if ! php -r 'exit(extension_loaded("memcached") ? 0 : 1);'; then
+            echo 'extension=memcached.so' | sudo tee /etc/php/8.6/mods-available/memcached.ini
+            sudo phpenmod -v 8.6 -s cli memcached
+          fi
       - name: Require integration extensions
         run: |
           # Variables below belong to PHP, not the shell.

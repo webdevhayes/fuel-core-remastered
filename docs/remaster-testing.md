@@ -63,7 +63,8 @@ Every version is required, with independent execution after another version
 fails. The jobs verify the interpreter version, validate Composer metadata,
 check dependency platform requirements, lint PHP, and run the remaster tests.
 Warnings, PHP deprecations and PHPUnit deprecations fail the run. JUnit artifacts
-are retained separately for each PHP version for seven days. Existing
+are retained separately for each PHP version for up to seven days, subject to
+repository retention policy. Existing
 self-hosted coverage jobs and their coverage thresholds remain in place.
 
 Core configures disposable MySQL 8.4, PostgreSQL 17, Redis 7 and Memcached 1.6
@@ -84,7 +85,8 @@ together; these jobs do not guess matching branches in other repositories.
 
 ### Verification on 7 December 2026
 
-The updated suites passed in unprivileged Linux containers with PHPUnit 13.5.1,
+The initial suites, before integrating the newer upstream coverage work, passed
+in unprivileged Linux containers with PHPUnit 13.5.1,
 real MySQL, PostgreSQL, Redis and Memcached services, and Node.js:
 
 | PHP | Tests across seven repositories | Assertions | Failures / errors / diagnostics / skips |
@@ -99,9 +101,9 @@ Memcached extension described above. PHP 8.4.26's local core baseline passed
 1,393 tests / 3,807 assertions with 76 service-dependent skips; that run did
 not verify the missing services. All seven manifests passed Composer validation,
 all 793 PHP files passed PHP 8.5 syntax checks, and Actionlint with ShellCheck
-passed for all seven new workflow files. Hosted GitHub Actions runs still need
-to execute after these workflow files are pushed; local/container results are
-not a claim that the hosted jobs have run.
+passed for all seven new workflow files. The rebased suites are independently
+verified by the hosted PHP compatibility checks on each repository's PR; those
+checks report the current test counts after upstream coverage changes.
 
 ## What the bootstrap loads
 
