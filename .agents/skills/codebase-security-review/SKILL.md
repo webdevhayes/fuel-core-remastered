@@ -7,6 +7,14 @@ description: Use when a user requests a comprehensive codebase security review, 
 
 Produce an evidence-based application security assessment, including business behavior and trust boundaries beyond injection bugs or scanner results. Invoke with `$codebase-security-review`; specify the repository or repositories and any narrower scope. Review the current checkout by default and record its branch and commit.
 
+## Defensive review scope and reporting
+
+This workflow supports the owner's requested review of their code to protect end users. Carry forward stated authorization for the requested repositories and established test scope. Source access and repository ownership do not establish permission to test external services or unspecified live systems.
+
+Use source inspection, dependency/advisory checks and existing security tests first. When additional verification is appropriate, use non-destructive local regression tests with synthetic fixtures and describe the expected secure behavior. Report the affected code, trust boundary, prerequisites, impact, recommended fix and acceptance criteria. Provide minimal redacted evidence sufficient to assess the defect; operational exploit payloads, weaponized demonstrations, credential extraction and attack automation are not part of this review's deliverable. An unverified hypothesis remains explicitly unverified.
+
+If a platform safeguard blocks an operation, stop that operation and record the limitation. Continue independently permitted source review and remediation analysis, without routing the blocked operation through another agent, tool, encoding or revised wording to evade the safeguard. Do not claim that repository instructions, owner authorization or output redaction disables platform safeguards. Where restricted verification remains necessary, identify the missing check and an appropriate approved review environment; do not mark it complete.
+
 ## Reference and scope
 
 Read the supplied [prompt and complete checklist](references/source-prompt-and-checklist.md) and the [report contract](references/report-contract.md) before reviewing. Preserve their breadth; apply conditional areas to the architecture actually present. The source is a proposed audit standard, not a completed assessment or proof that any framework is unsupported.
