@@ -56,7 +56,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: mbstring, curl, openssl, dom, xml, xmlwriter, simplexml, fileinfo, sodium, mysqli, pdo_mysql, pdo_pgsql, pdo_sqlite${{ matrix.php != '8.6' && ', memcached' || '' }}
+          extensions: mbstring, curl, openssl, dom, xml, xmlwriter, simplexml, fileinfo, sodium, mysqli, pdo_mysql, pdo_pgsql, pdo_sqlite, bcmath, bz2, gd, imagick, intl, soap, zip, pdo_sqlsrv${{ matrix.php != '8.6' && ', memcached' || '' }}
           ini-values: error_reporting=-1, display_errors=On
           coverage: none
           tools: composer:v2
@@ -101,8 +101,22 @@ jobs:
       - name: Lint PHP source and tests
         run: |
           find . -type d \( -name vendor -o -name .compat -o -name .git \) -prune -o -type f -name '*.php' -print0 | xargs -0 -n 1 php -l > /tmp/fuel-php-lint.log 2>&1 || { cat /tmp/fuel-php-lint.log; exit 1; }
+      - name: Check out orm for acceptance tests
+        uses: actions/checkout@v4
+        with:
+          repository: webdevhayes/fuel-orm-remastered
+          ref: 1.9/develop
+          path: .compat/fuel-orm-remastered
+          persist-credentials: false
+      - name: Provide image tools and monetary locales
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick fonts-dejavu-core
+          sudo localedef -i en_US -f UTF-8 en_US.UTF-8
+          sudo localedef -i de_DE -f UTF-8 de_DE.UTF-8
       - name: Run regression suite
         env:
+          FUEL_ORM_PATH: ${{ github.workspace }}/.compat/fuel-orm-remastered
           FUEL_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports['3306'] }};dbname=fuel_test
           FUEL_TEST_MYSQL_USER: fuel_test
           FUEL_TEST_MYSQL_PASSWORD: fuel_test
@@ -136,13 +150,6 @@ jobs:
           repository: webdevhayes/fuel-oil-remastered
           ref: 1.9/develop
           path: .compat/fuel-oil-remastered
-          persist-credentials: false
-      - name: Check out orm for acceptance tests
-        uses: actions/checkout@v4
-        with:
-          repository: webdevhayes/fuel-orm-remastered
-          ref: 1.9/develop
-          path: .compat/fuel-orm-remastered
           persist-credentials: false
       - name: Check out parser for acceptance tests
         uses: actions/checkout@v4
